@@ -1,0 +1,18 @@
+# Local docs (per workspace policy)
+docs/
+
+# macOS & Xcode
+.DS_Store
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+build/
+*.ipa
+*.xcarchive
+*.dSYM
+*.dSYM.zip
+
+# SwiftPM
+.swiftpm/
+Package.resolved
