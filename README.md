@@ -2,6 +2,22 @@
 
 一款专为长音频与有声书打造的极简原生 **Android** 本地音频播放器，采用“暖纸书卷”视觉风格，支持手机竖屏单栏与平板横屏双栏自适应布局（兼容 HarmonyOS 3.0、vivo Pad 与 Android 16 手机）。
 
+## 界面预览
+
+### 手机端（竖屏单栏）
+
+| 本地资料库 | 全屏播放页 | 睡眠定时 | Wi-Fi 无线传书 |
+| :---: | :---: | :---: | :---: |
+| <img src="assets/screenshots/01-mobile-library.png" width="200" alt="本地资料库" /> | <img src="assets/screenshots/02-mobile-player.png" width="200" alt="全屏播放页" /> | <img src="assets/screenshots/03-mobile-sleep-timer.png" width="200" alt="睡眠定时" /> | <img src="assets/screenshots/04-mobile-wifi-transfer.png" width="200" alt="Wi-Fi 无线传书" /> |
+
+### 平板端（横屏双栏自适应）
+
+<p align="center">
+  <img src="assets/screenshots/05-tablet-landscape.png" width="820" alt="平板横屏双栏自适应布局" />
+  <br />
+  <sub>平板横屏双栏布局（左侧资料库 + 右侧播放器）</sub>
+</p>
+
 ## 核心功能
 
 - **Wi-Fi 无线传书**：内置轻量本地 HTTP 网页服务，同 Wi-Fi 下电脑/手机浏览器直接打开即可新建文件夹、上传多首音频或直接拖拽整个文件夹（保留目录结构）。
@@ -20,6 +36,7 @@
 ```text
 .
 ├── .github/workflows/build-android-apk.yml   # GitHub Actions 自动构建 Release APK
+├── assets/screenshots/                       # README 界面预览截图
 ├── android/
 │   ├── build.gradle.kts / settings.gradle.kts
 │   └── app/
