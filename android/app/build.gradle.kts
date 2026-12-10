@@ -12,8 +12,8 @@ android {
         applicationId = "com.quietplayer.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.1.2"
+        versionCode = 5
+        versionName = "1.2.0"
 
         vectorDrawables {
             useSupportLibrary = true

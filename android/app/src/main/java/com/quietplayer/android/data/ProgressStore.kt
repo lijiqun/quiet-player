@@ -1,6 +1,9 @@
 package com.quietplayer.android.data
 
 import android.content.Context
+import com.quietplayer.android.model.FolderSortOption
+import com.quietplayer.android.model.SortDirection
+import com.quietplayer.android.model.SortField
 import com.quietplayer.android.model.TrackProgress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,7 +17,8 @@ data class PersistedProgressState(
     val lastPlayedRelativePath: String? = null,
     val playbackRate: Float = 1.0f,
     val defaultSleepEpisodes: Int = 3,
-    val isSleepLocked: Boolean = false
+    val isSleepLocked: Boolean = false,
+    val folderSortOptions: Map<String, FolderSortOption> = emptyMap()
 )
 
 class ProgressStore(context: Context) {
@@ -160,11 +164,26 @@ class ProgressStore(context: Context) {
         }
     }
 
+    fun sortOptionForFolder(folderPath: String): FolderSortOption {
+        return _state.value.folderSortOptions[folderPath] ?: FolderSortOption()
+    }
+
+    fun setSortOptionForFolder(folderPath: String, option: FolderSortOption) {
+        synchronized(lock) {
+            val updated = _state.value.folderSortOptions.toMutableMap()
+            updated[folderPath] = option
+            val nextState = _state.value.copy(folderSortOptions = updated)
+            _state.value = nextState
+            saveLocked(nextState, force = true)
+        }
+    }
+
     fun handleRename(oldRelativePath: String, newRelativePath: String, isDirectory: Boolean) {
         synchronized(lock) {
             val current = _state.value
             val updatedTracks = mutableMapOf<String, TrackProgress>()
             val updatedFolders = mutableMapOf<String, String>()
+            val updatedSorts = mutableMapOf<String, FolderSortOption>()
             var updatedLast = current.lastPlayedRelativePath
 
             if (isDirectory) {
@@ -190,6 +209,14 @@ class ProgressStore(context: Context) {
                     }
                     updatedFolders[newFk] = newTv
                 }
+                for ((sk, sv) in current.folderSortOptions) {
+                    val newSk = when {
+                        sk == oldRelativePath -> newRelativePath
+                        sk.startsWith(oldPrefix) -> newPrefix + sk.removePrefix(oldPrefix)
+                        else -> sk
+                    }
+                    updatedSorts[newSk] = sv
+                }
                 if (updatedLast != null && updatedLast.startsWith(oldPrefix)) {
                     updatedLast = newPrefix + updatedLast.removePrefix(oldPrefix)
                 }
@@ -200,6 +227,7 @@ class ProgressStore(context: Context) {
                 for ((fk, tv) in current.lastTrackPerFolder) {
                     updatedFolders[fk] = if (tv == oldRelativePath) newRelativePath else tv
                 }
+                updatedSorts.putAll(current.folderSortOptions)
                 if (updatedLast == oldRelativePath) {
                     updatedLast = newRelativePath
                 }
@@ -208,7 +236,8 @@ class ProgressStore(context: Context) {
             val nextState = current.copy(
                 tracks = updatedTracks,
                 lastTrackPerFolder = updatedFolders,
-                lastPlayedRelativePath = updatedLast
+                lastPlayedRelativePath = updatedLast,
+                folderSortOptions = updatedSorts
             )
             _state.value = nextState
             saveLocked(nextState, force = true)
@@ -220,6 +249,7 @@ class ProgressStore(context: Context) {
             val current = _state.value
             val nextTracks: Map<String, TrackProgress>
             val nextFolders: Map<String, String>
+            val nextSorts: Map<String, FolderSortOption>
             val nextLast: String?
 
             if (isDirectory) {
@@ -228,17 +258,22 @@ class ProgressStore(context: Context) {
                 nextFolders = current.lastTrackPerFolder.filter { (k, v) ->
                     k != relativePath && !k.startsWith(prefix) && !v.startsWith(prefix)
                 }
+                nextSorts = current.folderSortOptions.filterKeys { k ->
+                    k != relativePath && !k.startsWith(prefix)
+                }
                 nextLast = current.lastPlayedRelativePath?.takeUnless { it.startsWith(prefix) }
             } else {
                 nextTracks = current.tracks.filterKeys { it != relativePath }
                 nextFolders = current.lastTrackPerFolder.filterValues { it != relativePath }
+                nextSorts = current.folderSortOptions
                 nextLast = current.lastPlayedRelativePath?.takeUnless { it == relativePath }
             }
 
             val nextState = current.copy(
                 tracks = nextTracks,
                 lastTrackPerFolder = nextFolders,
-                lastPlayedRelativePath = nextLast
+                lastPlayedRelativePath = nextLast,
+                folderSortOptions = nextSorts
             )
             _state.value = nextState
             saveLocked(nextState, force = true)
@@ -283,13 +318,27 @@ class ProgressStore(context: Context) {
                 json.optString("lastPlayedRelativePath").takeIf { it.isNotEmpty() }
             }
 
+            val sortObj = json.optJSONObject("folderSortOptions") ?: JSONObject()
+            val sortMap = mutableMapOf<String, FolderSortOption>()
+            val sortKeys = sortObj.keys()
+            while (sortKeys.hasNext()) {
+                val key = sortKeys.next()
+                val item = sortObj.optJSONObject(key) ?: continue
+                val fieldName = item.optString("field", SortField.NAME.name)
+                val dirName = item.optString("direction", SortDirection.ASC.name)
+                val field = runCatching { SortField.valueOf(fieldName) }.getOrDefault(SortField.NAME)
+                val dir = runCatching { SortDirection.valueOf(dirName) }.getOrDefault(SortDirection.ASC)
+                sortMap[key] = FolderSortOption(field, dir)
+            }
+
             PersistedProgressState(
                 tracks = tracksMap,
                 lastTrackPerFolder = folderMap,
                 lastPlayedRelativePath = lastPlayed,
                 playbackRate = json.optDouble("playbackRate", 1.0).toFloat().coerceIn(0.5f, 3.0f),
                 defaultSleepEpisodes = json.optInt("defaultSleepEpisodes", 3).coerceIn(1, 99),
-                isSleepLocked = json.optBoolean("isSleepLocked", false)
+                isSleepLocked = json.optBoolean("isSleepLocked", false),
+                folderSortOptions = sortMap
             )
         } catch (_: Exception) {
             PersistedProgressState()
@@ -327,6 +376,15 @@ class ProgressStore(context: Context) {
             root.put("playbackRate", state.playbackRate.toDouble())
             root.put("defaultSleepEpisodes", state.defaultSleepEpisodes)
             root.put("isSleepLocked", state.isSleepLocked)
+
+            val sortObj = JSONObject()
+            for ((k, v) in state.folderSortOptions) {
+                val item = JSONObject()
+                item.put("field", v.field.name)
+                item.put("direction", v.direction.name)
+                sortObj.put(k, item)
+            }
+            root.put("folderSortOptions", sortObj)
 
             val tmp = File(file.parentFile, "progress.json.tmp")
             tmp.writeText(root.toString(), Charsets.UTF_8)

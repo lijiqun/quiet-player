@@ -155,6 +155,35 @@ data class WiFiServerState(
     val logs: List<TransferLogEntry> = emptyList()
 )
 
+enum class SortField(val label: String, val ascHint: String, val descHint: String) {
+    NAME("名称", "A→Z / 第1→第10集", "Z→A / 第10→第1集"),
+    MODIFIED_TIME("时间", "最早导入/修改在前", "最新导入/修改在前"),
+    FILE_SIZE("大小", "从小到大", "从大到小"),
+    DURATION("时长", "从短到长", "从长到短")
+}
+
+enum class SortDirection(val label: String, val symbol: String) {
+    ASC("正序", "↑"),
+    DESC("倒序", "↓")
+}
+
+data class FolderSortOption(
+    val field: SortField = SortField.NAME,
+    val direction: SortDirection = SortDirection.ASC
+)
+
+data class ListeningLogEntry(
+    val id: String,
+    val relativePath: String,
+    val title: String,
+    val folderPath: String,
+    val folderName: String,
+    val startedAtMillis: Long,
+    val lastUpdatedAtMillis: Long,
+    val positionMs: Long,
+    val durationMs: Long
+)
+
 fun formatDurationMs(ms: Long): String {
     if (ms <= 0L) return "00:00"
     val totalSeconds = ms / 1000L

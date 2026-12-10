@@ -47,12 +47,15 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quietplayer.android.model.AudioTrack
+import com.quietplayer.android.model.FolderSortOption
 import com.quietplayer.android.ui.screens.LibraryPane
+import com.quietplayer.android.ui.screens.ListeningLogScreen
 import com.quietplayer.android.ui.screens.MiniPlayerBar
 import com.quietplayer.android.ui.screens.PlaybackSpeedSheet
 import com.quietplayer.android.ui.screens.PlayerPane
 import com.quietplayer.android.ui.screens.QueueSheet
 import com.quietplayer.android.ui.screens.SleepTimerSheet
+import com.quietplayer.android.ui.screens.SortOptionSheet
 import com.quietplayer.android.ui.screens.WiFiTransferScreen
 import com.quietplayer.android.ui.theme.QpColors
 import com.quietplayer.android.ui.theme.QuietPlayerTheme
@@ -107,12 +110,14 @@ class MainActivity : FragmentActivity() {
         super.onPause()
         app.playbackEngine.saveProgressNow(immediate = true)
         app.progressStore.flush()
+        app.listeningLogStore.flush()
     }
 
     override fun onStop() {
         super.onStop()
         app.playbackEngine.saveProgressNow(immediate = true)
         app.progressStore.flush()
+        app.listeningLogStore.flush()
     }
 
     private fun authenticateWithSystemLock(
@@ -204,6 +209,7 @@ private fun QuietPlayerRoot(
     val cachedDurations by app.libraryRepository.cachedDurations.collectAsStateWithLifecycle()
     val playbackState by app.playbackEngine.uiState.collectAsStateWithLifecycle()
     val serverState by app.wifiTransferServer.state.collectAsStateWithLifecycle()
+    val listeningLogs by app.listeningLogStore.logs.collectAsStateWithLifecycle()
     val appVersionName = remember(app) {
         try {
             app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
@@ -216,10 +222,16 @@ private fun QuietPlayerRoot(
     var isSelectionMode by rememberSaveable { mutableStateOf(false) }
     var showMobilePlayer by rememberSaveable { mutableStateOf(false) }
     var showWiFiTransfer by rememberSaveable { mutableStateOf(false) }
+    var showListeningLog by rememberSaveable { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
+    var showSortSheet by remember { mutableStateOf(false) }
     var alertMessage by remember { mutableStateOf<String?>(null) }
+
+    val currentSortOption = remember(currentFolderPath, progressState) {
+        progressState.folderSortOptions[currentFolderPath] ?: FolderSortOption()
+    }
 
     fun runWithUnlockGuard(action: () -> Unit) {
         if (!playbackState.isSleepLocked) {
@@ -312,9 +324,12 @@ private fun QuietPlayerRoot(
         }
     }
 
-    BackHandler(enabled = isSelectionMode || showWiFiTransfer || showMobilePlayer || currentFolderPath.isNotEmpty()) {
+    BackHandler(
+        enabled = isSelectionMode || showListeningLog || showWiFiTransfer || showMobilePlayer || currentFolderPath.isNotEmpty()
+    ) {
         when {
             isSelectionMode -> isSelectionMode = false
+            showListeningLog -> showListeningLog = false
             showWiFiTransfer -> showWiFiTransfer = false
             showMobilePlayer -> showMobilePlayer = false
             currentFolderPath.isNotEmpty() -> {
@@ -329,7 +344,29 @@ private fun QuietPlayerRoot(
             .background(QpColors.BgParchment)
             .systemBarsPadding()
     ) {
-        if (showWiFiTransfer) {
+        if (showListeningLog) {
+            ListeningLogScreen(
+                logs = listeningLogs,
+                trackExists = { relPath -> app.libraryRepository.trackAt(relPath) != null },
+                onResumeFromLog = { entry ->
+                    val targetTrack = app.libraryRepository.trackAt(entry.relativePath)
+                    if (targetTrack != null) {
+                        runWithUnlockGuard {
+                            val siblings = app.libraryRepository.siblingTracks(targetTrack)
+                            app.playbackEngine.playTrackAtPosition(targetTrack, siblings, entry.positionMs)
+                            showListeningLog = false
+                        }
+                    } else {
+                        scope.launch {
+                            snackbarHostState.showSnackbar("找不到该音频文件，可能已被删除")
+                        }
+                    }
+                },
+                onDeleteLog = { id -> app.listeningLogStore.deleteLog(id) },
+                onClearAllLogs = { app.listeningLogStore.clearAll() },
+                onBack = { showListeningLog = false }
+            )
+        } else if (showWiFiTransfer) {
             WiFiTransferScreen(
                 serverState = serverState,
                 onStartServer = { app.wifiTransferServer.start() },
@@ -351,6 +388,7 @@ private fun QuietPlayerRoot(
                             resumeTrack = resumeTrack,
                             hasBottomMiniBar = false,
                             appVersionName = appVersionName,
+                            currentSortOption = currentSortOption,
                             isSelectionMode = isSelectionMode,
                             onSelectionModeChange = { isSelectionMode = it },
                             onNavigateBack = {
@@ -375,6 +413,8 @@ private fun QuietPlayerRoot(
                                 }
                             },
                             onOpenWiFiTransfer = { showWiFiTransfer = true },
+                            onOpenListeningLog = { showListeningLog = true },
+                            onOpenSortSheet = { showSortSheet = true },
                             onCreateFolder = { name ->
                                 val res = app.libraryRepository.createFolder(name, currentFolderPath)
                                 res.exceptionOrNull()?.let { alertMessage = it.message }
@@ -481,6 +521,7 @@ private fun QuietPlayerRoot(
                                 resumeTrack = resumeTrack,
                                 hasBottomMiniBar = playbackState.currentTrack != null && !isSelectionMode,
                                 appVersionName = appVersionName,
+                                currentSortOption = currentSortOption,
                                 isSelectionMode = isSelectionMode,
                                 onSelectionModeChange = { isSelectionMode = it },
                                 onNavigateBack = {
@@ -505,6 +546,8 @@ private fun QuietPlayerRoot(
                                     }
                                 },
                                 onOpenWiFiTransfer = { showWiFiTransfer = true },
+                                onOpenListeningLog = { showListeningLog = true },
+                                onOpenSortSheet = { showSortSheet = true },
                                 onCreateFolder = { name ->
                                     val res = app.libraryRepository.createFolder(name, currentFolderPath)
                                     res.exceptionOrNull()?.let { alertMessage = it.message }
@@ -602,6 +645,17 @@ private fun QuietPlayerRoot(
                 }
             },
             onDismiss = { showQueueSheet = false }
+        )
+    }
+
+    if (showSortSheet) {
+        SortOptionSheet(
+            currentOption = currentSortOption,
+            onSelectOption = { option ->
+                app.progressStore.setSortOptionForFolder(currentFolderPath, option)
+                app.playbackEngine.refreshQueueAfterLibraryChange()
+            },
+            onDismiss = { showSortSheet = false }
         )
     }
 

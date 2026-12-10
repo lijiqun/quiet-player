@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.CreateNewFolder
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Wifi
@@ -87,6 +89,7 @@ import com.quietplayer.android.R
 import com.quietplayer.android.data.DirectoryListing
 import com.quietplayer.android.data.PersistedProgressState
 import com.quietplayer.android.model.AudioTrack
+import com.quietplayer.android.model.FolderSortOption
 import com.quietplayer.android.model.LibraryFolder
 import com.quietplayer.android.model.PlaybackUiState
 import com.quietplayer.android.model.TrackProgress
@@ -117,6 +120,7 @@ fun LibraryPane(
     resumeTrack: AudioTrack?,
     hasBottomMiniBar: Boolean,
     appVersionName: String = "",
+    currentSortOption: FolderSortOption = FolderSortOption(),
     isSelectionMode: Boolean,
     onSelectionModeChange: (Boolean) -> Unit,
     onNavigateBack: () -> Unit,
@@ -124,6 +128,8 @@ fun LibraryPane(
     onPlayTrack: (AudioTrack, List<AudioTrack>) -> Unit,
     onTogglePlayPause: () -> Unit,
     onOpenWiFiTransfer: () -> Unit,
+    onOpenListeningLog: () -> Unit,
+    onOpenSortSheet: () -> Unit,
     onCreateFolder: (String) -> Unit,
     onImportAudioFiles: () -> Unit,
     onImportFolderTree: () -> Unit,
@@ -366,7 +372,7 @@ fun LibraryPane(
                         .background(QpColors.ContainerLinen.copy(alpha = 0.72f))
                         .border(1.dp, QpColors.DividerStroke, CircleShape)
                         .clickable(onClick = onOpenWiFiTransfer)
-                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -375,12 +381,32 @@ fun LibraryPane(
                         tint = QpColors.AccentInkBlue,
                         modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = "Wi-Fi 传书",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = QpColors.TextPrimary
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                // Listening Log History Button
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(QpColors.ContainerLinen.copy(alpha = 0.72f))
+                        .border(1.dp, QpColors.DividerStroke, CircleShape)
+                        .clickable(onClick = onOpenListeningLog),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = "收听日志",
+                        tint = QpColors.AccentInkBlue,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 
@@ -583,12 +609,25 @@ fun LibraryPane(
 
                 if (listing.folders.isNotEmpty()) {
                     item(key = "folders_header") {
-                        Text(
-                            text = "文件夹（${listing.folders.size}）",
-                            fontSize = 13.sp,
-                            color = QpColors.TextSecondary,
-                            modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "文件夹（${listing.folders.size}）",
+                                fontSize = 13.sp,
+                                color = QpColors.TextSecondary
+                            )
+                            if (listing.tracks.isEmpty() && !isSelectionMode) {
+                                SortPillButton(
+                                    sortOption = currentSortOption,
+                                    onClick = onOpenSortSheet
+                                )
+                            }
+                        }
                     }
 
                     itemsIndexed(
@@ -634,12 +673,25 @@ fun LibraryPane(
 
                 if (listing.tracks.isNotEmpty()) {
                     item(key = "tracks_header") {
-                        Text(
-                            text = "当前目录音频（${listing.tracks.size}）",
-                            fontSize = 13.sp,
-                            color = QpColors.TextSecondary,
-                            modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "当前目录音频（${listing.tracks.size}）",
+                                fontSize = 13.sp,
+                                color = QpColors.TextSecondary
+                            )
+                            if (!isSelectionMode) {
+                                SortPillButton(
+                                    sortOption = currentSortOption,
+                                    onClick = onOpenSortSheet
+                                )
+                            }
+                        }
                     }
 
                     itemsIndexed(
@@ -888,6 +940,36 @@ fun LibraryPane(
                     Text("取消", color = QpColors.TextSecondary)
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun SortPillButton(
+    sortOption: FolderSortOption,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(QpColors.SurfaceIvory)
+            .border(1.dp, QpColors.DividerStroke, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.Sort,
+            contentDescription = "目录排序",
+            tint = QpColors.AccentInkBlue,
+            modifier = Modifier.size(14.dp)
+        )
+        Text(
+            text = "${sortOption.field.label} ${sortOption.direction.symbol}",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = QpColors.AccentInkBlue
         )
     }
 }

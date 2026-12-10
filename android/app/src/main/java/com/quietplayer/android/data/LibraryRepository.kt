@@ -7,8 +7,11 @@ import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import com.quietplayer.android.model.AudioFormats
 import com.quietplayer.android.model.AudioTrack
+import com.quietplayer.android.model.FolderSortOption
 import com.quietplayer.android.model.LibraryFolder
 import com.quietplayer.android.model.NaturalOrderComparator
+import com.quietplayer.android.model.SortDirection
+import com.quietplayer.android.model.SortField
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,7 +37,8 @@ data class ImportSummary(
 
 class LibraryRepository(
     private val context: Context,
-    private val progressStore: ProgressStore
+    private val progressStore: ProgressStore,
+    private val listeningLogStore: ListeningLogStore? = null
 ) {
     val libraryRoot: File = File(context.filesDir, "library").apply {
         if (!exists()) mkdirs()
@@ -93,6 +97,8 @@ class LibraryRepository(
         val folders = mutableListOf<LibraryFolder>()
         val tracks = mutableListOf<AudioTrack>()
 
+        val sortOption = progressStore.sortOptionForFolder(cleanFolder)
+
         for (file in children) {
             val name = file.name
             if (name.startsWith(".")) continue
@@ -100,7 +106,8 @@ class LibraryRepository(
 
             if (file.isDirectory) {
                 val (trackCount, subCount) = countRecursively(file)
-                val resumeIdx = computeResumeIndexForFolder(file, relPath)
+                val childSort = progressStore.sortOptionForFolder(relPath)
+                val resumeIdx = computeResumeIndexForFolder(file, relPath, childSort)
                 folders.add(
                     LibraryFolder(
                         name = name,
@@ -128,9 +135,9 @@ class LibraryRepository(
             }
         }
 
-        folders.sortWith { a, b -> NaturalOrderComparator.compare(a.name, b.name) }
-        tracks.sortWith { a, b -> NaturalOrderComparator.compare(a.fileName, b.fileName) }
-        return DirectoryListing(folders, tracks)
+        val sortedFolders = sortFolders(folders, sortOption)
+        val sortedTracks = sortTracks(tracks, sortOption)
+        return DirectoryListing(sortedFolders, sortedTracks)
     }
 
     fun trackAt(relativePath: String): AudioTrack? {
@@ -283,6 +290,7 @@ class LibraryRepository(
         _cachedDurations.value = durationCache.toMap()
 
         progressStore.handleRename(clean, newRelativePath, isDir)
+        listeningLogStore?.handleRename(clean, newRelativePath, isDir)
         notifyChanged()
         return Result.success(newRelativePath)
     }
@@ -484,15 +492,66 @@ class LibraryRepository(
         return tracks to folders
     }
 
-    private fun computeResumeIndexForFolder(dir: File, folderRelPath: String): Int? {
+    private fun computeResumeIndexForFolder(
+        dir: File,
+        folderRelPath: String,
+        sortOption: FolderSortOption
+    ): Int? {
         val lastTrackRel = progressStore.lastTrackPathInFolder(folderRelPath) ?: return null
-        val files = dir.listFiles()
+        val tracks = dir.listFiles()
             ?.filter { !it.name.startsWith(".") && it.isFile && AudioFormats.isSupportedExtension(it.extension) }
-            ?.sortedWith { a, b -> NaturalOrderComparator.compare(a.name, b.name) }
+            ?.map { file ->
+                val rel = "$folderRelPath/${file.name}"
+                val cached = durationCache[rel]
+                    ?: progressStore.progressFor(rel)?.durationMs?.takeIf { it > 0L }
+                AudioTrack(
+                    title = file.nameWithoutExtension,
+                    fileName = file.name,
+                    relativePath = rel,
+                    folderPath = folderRelPath,
+                    fileSize = file.length(),
+                    durationMs = cached,
+                    modifiedAt = file.lastModified()
+                )
+            }
             ?: return null
-        val lastFileName = lastTrackRel.substringAfterLast('/')
-        val idx = files.indexOfFirst { it.name == lastFileName }
+        val sorted = sortTracks(tracks, sortOption)
+        val idx = sorted.indexOfFirst { it.relativePath == lastTrackRel }
         return if (idx >= 0) idx + 1 else null
+    }
+
+    private fun sortFolders(folders: List<LibraryFolder>, option: FolderSortOption): List<LibraryFolder> {
+        val sign = if (option.direction == SortDirection.ASC) 1 else -1
+        return folders.sortedWith { a, b ->
+            val primary = when (option.field) {
+                SortField.NAME -> NaturalOrderComparator.compare(a.name, b.name) * sign
+                SortField.MODIFIED_TIME -> a.modifiedAt.compareTo(b.modifiedAt) * sign
+                SortField.FILE_SIZE, SortField.DURATION -> a.trackCount.compareTo(b.trackCount) * sign
+            }
+            if (primary != 0) primary else NaturalOrderComparator.compare(a.name, b.name)
+        }
+    }
+
+    private fun sortTracks(tracks: List<AudioTrack>, option: FolderSortOption): List<AudioTrack> {
+        val sign = if (option.direction == SortDirection.ASC) 1 else -1
+        return tracks.sortedWith { a, b ->
+            val primary = when (option.field) {
+                SortField.NAME -> NaturalOrderComparator.compare(a.fileName, b.fileName) * sign
+                SortField.MODIFIED_TIME -> a.modifiedAt.compareTo(b.modifiedAt) * sign
+                SortField.FILE_SIZE -> a.fileSize.compareTo(b.fileSize) * sign
+                SortField.DURATION -> {
+                    val durA = a.durationMs?.takeIf { it > 0L }
+                    val durB = b.durationMs?.takeIf { it > 0L }
+                    when {
+                        durA == null && durB == null -> 0
+                        durA == null -> 1
+                        durB == null -> -1
+                        else -> durA.compareTo(durB) * sign
+                    }
+                }
+            }
+            if (primary != 0) primary else NaturalOrderComparator.compare(a.fileName, b.fileName)
+        }
     }
 
     private fun isValidFileName(name: String): Boolean {

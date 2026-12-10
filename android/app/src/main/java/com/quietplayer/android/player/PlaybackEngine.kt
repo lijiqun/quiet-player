@@ -23,6 +23,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.quietplayer.android.data.LibraryRepository
+import com.quietplayer.android.data.ListeningLogStore
 import com.quietplayer.android.data.ProgressStore
 import com.quietplayer.android.model.AudioTrack
 import com.quietplayer.android.model.PlaybackUiState
@@ -43,7 +44,8 @@ import kotlin.math.ceil
 class PlaybackEngine(
     private val context: Context,
     private val progressStore: ProgressStore,
-    private val libraryRepository: LibraryRepository
+    private val libraryRepository: LibraryRepository,
+    private val listeningLogStore: ListeningLogStore? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -186,6 +188,20 @@ class PlaybackEngine(
         prepareQueueAndLoad(track, folderTracks, shouldAutoPlay = true)
     }
 
+    fun playTrackAtPosition(track: AudioTrack, folderTracks: List<AudioTrack>, startPositionMs: Long) {
+        if (isSleepLocked()) {
+            notifySleepLockedFromExternal()
+            return
+        }
+        _uiState.value = _uiState.value.copy(statusBanner = null)
+        prepareQueueAndLoad(
+            track = track,
+            folderTracks = folderTracks,
+            shouldAutoPlay = true,
+            explicitPositionMs = startPositionMs.coerceAtLeast(0L)
+        )
+    }
+
     fun togglePlayPause() {
         val current = _uiState.value.currentTrack
         if (current == null) {
@@ -217,6 +233,11 @@ class PlaybackEngine(
         exoPlayer.play()
         _uiState.value = _uiState.value.copy(isPlaying = true, statusBanner = null)
         progressStore.setLastPlayed(track.relativePath, track.folderPath)
+        listeningLogStore?.recordStartOrContinue(
+            track = track,
+            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+            durationMs = _uiState.value.durationMs
+        )
     }
 
     fun pause() {
@@ -365,12 +386,19 @@ class PlaybackEngine(
             isCompleted = completed,
             immediate = immediate
         )
+        listeningLogStore?.updateActiveProgress(
+            track = track,
+            positionMs = pos,
+            durationMs = dur,
+            immediate = immediate
+        )
     }
 
     private fun prepareQueueAndLoad(
         track: AudioTrack,
         folderTracks: List<AudioTrack>,
-        shouldAutoPlay: Boolean
+        shouldAutoPlay: Boolean,
+        explicitPositionMs: Long? = null
     ) {
         saveProgressNow(immediate = true)
         val file = libraryRepository.resolveSafeFile(track.relativePath) ?: return
@@ -384,7 +412,9 @@ class PlaybackEngine(
         val saved = progressStore.progressFor(track.relativePath)
         val knownDuration = saved?.durationMs?.takeIf { it > 0L } ?: track.durationMs ?: 0L
         var resumePos = 0L
-        if (saved != null && !saved.isCompleted) {
+        if (explicitPositionMs != null) {
+            resumePos = if (knownDuration > 0L) explicitPositionMs.coerceIn(0L, knownDuration) else explicitPositionMs.coerceAtLeast(0L)
+        } else if (saved != null && !saved.isCompleted) {
             if (saved.durationMs <= 0L || saved.positionMs < (saved.durationMs - 3000L).coerceAtLeast(0L)) {
                 resumePos = saved.positionMs
             }
@@ -434,6 +464,12 @@ class PlaybackEngine(
 
         val finalDuration = state.durationMs.takeIf { it > 0L } ?: exoPlayer.currentPosition.coerceAtLeast(0L)
         progressStore.markCompleted(finished.relativePath, finished.folderPath, finalDuration)
+        listeningLogStore?.updateActiveProgress(
+            track = finished,
+            positionMs = finalDuration,
+            durationMs = finalDuration,
+            immediate = true
+        )
 
         when (val mode = state.sleepTimerMode) {
             is SleepTimerMode.AfterEpisodes -> {
@@ -524,6 +560,12 @@ class PlaybackEngine(
                         positionMs = pos,
                         durationMs = dur,
                         isCompleted = false,
+                        immediate = false
+                    )
+                    listeningLogStore?.updateActiveProgress(
+                        track = track,
+                        positionMs = pos,
+                        durationMs = dur,
                         immediate = false
                     )
                 }

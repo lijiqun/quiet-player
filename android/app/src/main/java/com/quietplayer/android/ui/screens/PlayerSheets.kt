@@ -44,8 +44,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.quietplayer.android.model.AudioTrack
+import com.quietplayer.android.model.FolderSortOption
 import com.quietplayer.android.model.PlaybackUiState
 import com.quietplayer.android.model.SleepTimerMode
+import com.quietplayer.android.model.SortDirection
+import com.quietplayer.android.model.SortField
 import com.quietplayer.android.model.formatCountdownSeconds
 import com.quietplayer.android.model.formatDurationMs
 import com.quietplayer.android.model.formatRateLabel
@@ -553,6 +556,164 @@ fun QueueSheet(
                             thickness = 0.8.dp,
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SortOptionSheet(
+    currentOption: FolderSortOption,
+    onSelectOption: (FolderSortOption) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = QpColors.BgParchment,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "目录排序",
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = QpColors.TextPrimary
+                )
+                TextButton(onClick = onDismiss) {
+                    Text(
+                        text = "完成",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = QpColors.AccentInkBlue
+                    )
+                }
+            }
+
+            // Direction toggle
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "排序方向",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = QpColors.TextSecondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SortDirection.entries.forEach { dir ->
+                        val selected = currentOption.direction == dir
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) QpColors.AccentInkBlueTint else QpColors.SurfaceIvory)
+                                .border(
+                                    if (selected) 1.5.dp else 1.dp,
+                                    if (selected) QpColors.AccentInkBlue else QpColors.DividerStroke,
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .clickable {
+                                    onSelectOption(currentOption.copy(direction = dir))
+                                }
+                                .padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${dir.symbol} ${dir.label}",
+                                fontSize = 15.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) QpColors.AccentInkBlue else QpColors.TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Field options
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "排序属性（同时作用于播放队列顺序）",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = QpColors.TextSecondary
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(QpColors.SurfaceIvory)
+                        .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(18.dp))
+                ) {
+                    SortField.entries.forEachIndexed { idx, field ->
+                        val selected = currentOption.field == field
+                        val hint = if (currentOption.direction == SortDirection.ASC) {
+                            field.ascHint
+                        } else {
+                            field.descHint
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSelectOption(currentOption.copy(field = field))
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "按${field.label}排序",
+                                    fontSize = 15.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) QpColors.AccentInkBlue else QpColors.TextPrimary
+                                )
+                                Text(
+                                    text = hint,
+                                    fontSize = 12.sp,
+                                    color = QpColors.TextSecondary
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "已选",
+                                    tint = QpColors.AccentInkBlue,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        if (idx < SortField.entries.lastIndex) {
+                            HorizontalDivider(
+                                color = QpColors.DividerStroke,
+                                thickness = 0.8.dp,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
                     }
                 }
             }
