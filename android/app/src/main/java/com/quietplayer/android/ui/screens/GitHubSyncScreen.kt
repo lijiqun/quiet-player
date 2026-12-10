@@ -39,7 +39,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldColors
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -126,16 +125,6 @@ fun GitHubSyncScreen(
             autoSyncEnabled = autoSyncEnabled
         )
     }
-
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = QpColors.AccentInkBlue,
-        unfocusedBorderColor = QpColors.DividerStroke,
-        focusedLabelColor = QpColors.AccentInkBlue,
-        unfocusedLabelColor = QpColors.TextSecondary,
-        cursorColor = QpColors.AccentInkBlue,
-        focusedTextColor = QpColors.TextPrimary,
-        unfocusedTextColor = QpColors.TextPrimary
-    )
 
     val timeFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA) }
 
@@ -282,7 +271,6 @@ fun GitHubSyncScreen(
                             onDeviceNameChange = { deviceNameInput = it },
                             autoSyncEnabled = autoSyncEnabled,
                             onAutoSyncChange = { autoSyncEnabled = it },
-                            fieldColors = fieldColors,
                             compact = true,
                             onSave = onSaveFormAction
                         )
@@ -323,7 +311,6 @@ fun GitHubSyncScreen(
                         onDeviceNameChange = { deviceNameInput = it },
                         autoSyncEnabled = autoSyncEnabled,
                         onAutoSyncChange = { autoSyncEnabled = it },
-                        fieldColors = fieldColors,
                         compact = false,
                         onSave = onSaveFormAction
                     )
@@ -574,10 +561,19 @@ private fun SyncFormCard(
     onDeviceNameChange: (String) -> Unit,
     autoSyncEnabled: Boolean,
     onAutoSyncChange: (Boolean) -> Unit,
-    fieldColors: OutlinedTextFieldColors,
     compact: Boolean,
     onSave: () -> Unit
 ) {
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = QpColors.AccentInkBlue,
+        unfocusedBorderColor = QpColors.DividerStroke,
+        focusedLabelColor = QpColors.AccentInkBlue,
+        unfocusedLabelColor = QpColors.TextSecondary,
+        cursorColor = QpColors.AccentInkBlue,
+        focusedTextColor = QpColors.TextPrimary,
+        unfocusedTextColor = QpColors.TextPrimary
+    )
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
