@@ -177,8 +177,10 @@ class ListeningLogStore(context: Context) {
             val list = ArrayList<ListeningLogEntry>(array.length())
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue
-                val id = obj.optString("id", "").ifEmpty { continue }
-                val relPath = obj.optString("relativePath", "").ifEmpty { continue }
+                val id = obj.optString("id", "")
+                if (id.isEmpty()) continue
+                val relPath = obj.optString("relativePath", "")
+                if (relPath.isEmpty()) continue
                 list.add(
                     ListeningLogEntry(
                         id = id,
