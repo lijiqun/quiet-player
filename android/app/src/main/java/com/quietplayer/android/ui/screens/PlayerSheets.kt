@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -35,9 +37,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +60,7 @@ import com.quietplayer.android.model.formatRateLabel
 import com.quietplayer.android.ui.components.CrescentMoonIcon
 import com.quietplayer.android.ui.components.WaveformIcon
 import com.quietplayer.android.ui.theme.QpColors
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -70,6 +76,8 @@ fun SleepTimerSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val cfg = LocalConfiguration.current
+    val isTabletWide = cfg.screenWidthDp >= 720
     val activeEpisodeCount = when (sleepTimerMode) {
         is SleepTimerMode.AfterEpisodes -> sleepTimerMode.remaining
         else -> defaultEpisodes
@@ -86,9 +94,9 @@ fun SleepTimerSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp)
+                .padding(bottom = if (isTabletWide) 14.dp else 20.dp)
                 .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(if (isTabletWide) 10.dp else 16.dp)
         ) {
             // Header
             Row(
@@ -126,7 +134,7 @@ fun SleepTimerSheet(
                         .clip(RoundedCornerShape(16.dp))
                         .background(QpColors.SurfaceIvory)
                         .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(16.dp))
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = if (isTabletWide) 10.dp else 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CrescentMoonIcon(
@@ -164,26 +172,49 @@ fun SleepTimerSheet(
                 )
 
                 val presets = listOf(1, 2, 3, 5)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (rowIndex in 0..1) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            for (colIndex in 0..1) {
-                                val count = presets[rowIndex * 2 + colIndex]
-                                val isSelected = sleepTimerMode is SleepTimerMode.AfterEpisodes &&
-                                    sleepTimerMode.remaining == count
-                                EpisodeOptionCard(
-                                    title = if (count == 1) "播完本集 (1集)" else "播完 $count 集",
-                                    subtitle = if (count == 1) "当前这集结束即停" else "含当前正在播的这集",
-                                    selected = isSelected,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        onSelectEpisodes(count)
-                                        onDismiss()
-                                    }
-                                )
+                if (isTabletWide) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        presets.forEach { count ->
+                            val isSelected = sleepTimerMode is SleepTimerMode.AfterEpisodes &&
+                                sleepTimerMode.remaining == count
+                            EpisodeOptionCard(
+                                title = if (count == 1) "播完本集 (1集)" else "播完 $count 集",
+                                subtitle = if (count == 1) "当前集结束即停" else "含当前正在播",
+                                selected = isSelected,
+                                compact = true,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    onSelectEpisodes(count)
+                                    onDismiss()
+                                }
+                            )
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (rowIndex in 0..1) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                for (colIndex in 0..1) {
+                                    val count = presets[rowIndex * 2 + colIndex]
+                                    val isSelected = sleepTimerMode is SleepTimerMode.AfterEpisodes &&
+                                        sleepTimerMode.remaining == count
+                                    EpisodeOptionCard(
+                                        title = if (count == 1) "播完本集 (1集)" else "播完 $count 集",
+                                        subtitle = if (count == 1) "当前这集结束即停" else "含当前正在播的这集",
+                                        selected = isSelected,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            onSelectEpisodes(count)
+                                            onDismiss()
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -196,7 +227,7 @@ fun SleepTimerSheet(
                         .clip(RoundedCornerShape(16.dp))
                         .background(QpColors.SurfaceIvory)
                         .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(16.dp))
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = if (isTabletWide) 9.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -306,6 +337,7 @@ private fun EpisodeOptionCard(
     title: String,
     subtitle: String,
     selected: Boolean,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -319,19 +351,26 @@ private fun EpisodeOptionCard(
             .background(bg)
             .border(borderWidth, borderColor, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(
+                horizontal = if (compact) 10.dp else 14.dp,
+                vertical = if (compact) 9.dp else 13.dp
+            ),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)
     ) {
         Text(
             text = title,
-            fontSize = 15.sp,
+            fontSize = if (compact) 14.sp else 15.sp,
             fontWeight = FontWeight.Bold,
-            color = if (selected) QpColors.AccentInkBlue else QpColors.TextPrimary
+            color = if (selected) QpColors.AccentInkBlue else QpColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = subtitle,
-            fontSize = 12.sp,
-            color = if (selected) QpColors.AccentInkBlue.copy(alpha = 0.85f) else QpColors.TextSecondary
+            fontSize = if (compact) 11.sp else 12.sp,
+            color = if (selected) QpColors.AccentInkBlue.copy(alpha = 0.85f) else QpColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -467,6 +506,17 @@ fun QueueSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val cfg = LocalConfiguration.current
+    val listMaxHeight = (cfg.screenHeightDp * 0.56f).dp.coerceIn(220.dp, 420.dp)
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val currentIndex = playbackState.currentIndex
+
+    LaunchedEffect(Unit) {
+        if (currentIndex in playbackState.queue.indices) {
+            listState.scrollToItem((currentIndex - 2).coerceAtLeast(0))
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -492,17 +542,49 @@ fun QueueSheet(
                     fontFamily = FontFamily.Serif,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
-                    color = QpColors.TextPrimary
+                    color = QpColors.TextPrimary,
+                    modifier = Modifier.weight(1f)
                 )
+                if (currentIndex in playbackState.queue.indices) {
+                    Row(
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .clip(CircleShape)
+                            .background(QpColors.SurfaceIvory)
+                            .border(1.dp, QpColors.AccentInkBlue.copy(alpha = 0.35f), CircleShape)
+                            .clickable {
+                                scope.launch {
+                                    listState.animateScrollToItem((currentIndex - 2).coerceAtLeast(0))
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = "定位当前播放",
+                            tint = QpColors.AccentInkBlue,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "定位",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = QpColors.AccentInkBlue
+                        )
+                    }
+                }
                 TextButton(onClick = onDismiss) {
                     Text("关闭", fontSize = 15.sp, color = QpColors.AccentInkBlue)
                 }
             }
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = listMaxHeight)
                     .clip(RoundedCornerShape(18.dp))
                     .background(QpColors.SurfaceIvory)
                     .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(18.dp))
@@ -571,6 +653,8 @@ fun SortOptionSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val cfg = LocalConfiguration.current
+    val isTabletWide = cfg.screenWidthDp >= 720
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -583,9 +667,9 @@ fun SortOptionSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
+                .padding(bottom = if (isTabletWide) 16.dp else 24.dp)
                 .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(if (isTabletWide) 12.dp else 16.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -658,61 +742,127 @@ fun SortOptionSheet(
                     fontWeight = FontWeight.Medium,
                     color = QpColors.TextSecondary
                 )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(QpColors.SurfaceIvory)
-                        .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(18.dp))
-                ) {
-                    SortField.entries.forEachIndexed { idx, field ->
-                        val selected = currentOption.field == field
-                        val hint = if (currentOption.direction == SortDirection.ASC) {
-                            field.ascHint
-                        } else {
-                            field.descHint
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onSelectOption(currentOption.copy(field = field))
-                                    onDismiss()
-                                }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                if (isTabletWide) {
+                    val fields = SortField.entries
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (rowIdx in 0..1) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = "按${field.label}排序",
-                                    fontSize = 15.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) QpColors.AccentInkBlue else QpColors.TextPrimary
-                                )
-                                Text(
-                                    text = hint,
-                                    fontSize = 12.sp,
-                                    color = QpColors.TextSecondary
-                                )
-                            }
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "已选",
-                                    tint = QpColors.AccentInkBlue,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                for (colIdx in 0..1) {
+                                    val field = fields[rowIdx * 2 + colIdx]
+                                    val selected = currentOption.field == field
+                                    val hint = if (currentOption.direction == SortDirection.ASC) {
+                                        field.ascHint
+                                    } else {
+                                        field.descHint
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (selected) QpColors.AccentInkBlueTint else QpColors.SurfaceIvory)
+                                            .border(
+                                                if (selected) 1.5.dp else 1.dp,
+                                                if (selected) QpColors.AccentInkBlue else QpColors.DividerStroke,
+                                                RoundedCornerShape(14.dp)
+                                            )
+                                            .clickable {
+                                                onSelectOption(currentOption.copy(field = field))
+                                                onDismiss()
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "按${field.label}排序",
+                                                fontSize = 14.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) QpColors.AccentInkBlue else QpColors.TextPrimary
+                                            )
+                                            Text(
+                                                text = hint,
+                                                fontSize = 11.sp,
+                                                color = QpColors.TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "已选",
+                                                tint = QpColors.AccentInkBlue,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
-                        if (idx < SortField.entries.lastIndex) {
-                            HorizontalDivider(
-                                color = QpColors.DividerStroke,
-                                thickness = 0.8.dp,
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(QpColors.SurfaceIvory)
+                            .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(18.dp))
+                    ) {
+                        SortField.entries.forEachIndexed { idx, field ->
+                            val selected = currentOption.field == field
+                            val hint = if (currentOption.direction == SortDirection.ASC) {
+                                field.ascHint
+                            } else {
+                                field.descHint
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onSelectOption(currentOption.copy(field = field))
+                                        onDismiss()
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "按${field.label}排序",
+                                        fontSize = 15.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) QpColors.AccentInkBlue else QpColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = hint,
+                                        fontSize = 12.sp,
+                                        color = QpColors.TextSecondary
+                                    )
+                                }
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "已选",
+                                        tint = QpColors.AccentInkBlue,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            if (idx < SortField.entries.lastIndex) {
+                                HorizontalDivider(
+                                    color = QpColors.DividerStroke,
+                                    thickness = 0.8.dp,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
+                            }
                         }
                     }
                 }

@@ -145,6 +145,81 @@ class MainActivity : FragmentActivity() {
         onDenied: (String?) -> Unit
     ) {
         val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val biometricManager = BiometricManager.from(this)
+        val canBiometricWeak = biometricManager.canAuthenticate(
+            BiometricManager.Authenticators.BIOMETRIC_WEAK
+        ) == BiometricManager.BIOMETRIC_SUCCESS
+        val isDeviceSecure = keyguardManager?.isDeviceSecure == true
+
+        if (!canBiometricWeak && !isDeviceSecure) {
+            onSuccess()
+            return
+        }
+
+        if (canBiometricWeak) {
+            val hasFingerprint = packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
+            val hasFace = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                packageManager.hasSystemFeature(PackageManager.FEATURE_FACE)
+            val subtitle = if (!hasFingerprint || hasFace && !hasFingerprint) {
+                "睡眠定时已锁定 · 请使用人脸或锁屏密码解锁"
+            } else {
+                "睡眠定时已锁定 · 请使用指纹、人脸或锁屏密码解锁"
+            }
+
+            val prompt = BiometricPrompt(
+                this,
+                ContextCompat.getMainExecutor(this),
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        onSuccess()
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        when (errorCode) {
+                            BiometricPrompt.ERROR_NEGATIVE_BUTTON,
+                            BiometricPrompt.ERROR_LOCKOUT,
+                            BiometricPrompt.ERROR_LOCKOUT_PERMANENT,
+                            BiometricPrompt.ERROR_HW_UNAVAILABLE,
+                            BiometricPrompt.ERROR_NO_BIOMETRICS,
+                            BiometricPrompt.ERROR_HW_NOT_PRESENT -> {
+                                launchDeviceCredentialUnlock(reason, onSuccess, onDenied)
+                            }
+                            BiometricPrompt.ERROR_USER_CANCELED,
+                            BiometricPrompt.ERROR_CANCELED -> {
+                                onDenied("已取消系统解锁，暂不恢复播放")
+                            }
+                            else -> onDenied(errString.toString())
+                        }
+                    }
+                }
+            )
+
+            val promptInfo = BiometricPrompt.PromptInfo.Builder()
+                .setTitle("验证身份以继续播放")
+                .setSubtitle(subtitle)
+                .setDescription(reason)
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                .setConfirmationRequired(false)
+                .setNegativeButtonText("使用锁屏密码")
+                .build()
+
+            try {
+                prompt.authenticate(promptInfo)
+                return
+            } catch (_: Exception) {
+                // Fallback to device credential when OEM ROM rejects BIOMETRIC_WEAK prompt
+            }
+        }
+
+        launchDeviceCredentialUnlock(reason, onSuccess, onDenied)
+    }
+
+    private fun launchDeviceCredentialUnlock(
+        reason: String,
+        onSuccess: () -> Unit,
+        onDenied: (String?) -> Unit
+    ) {
+        val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         if (keyguardManager == null || !keyguardManager.isDeviceSecure) {
             onSuccess()
             return
@@ -152,17 +227,8 @@ class MainActivity : FragmentActivity() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val biometricManager = BiometricManager.from(this)
-            val weakAndCred = BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
             val credOnly = BiometricManager.Authenticators.DEVICE_CREDENTIAL
-
-            val authenticators = when {
-                biometricManager.canAuthenticate(weakAndCred) == BiometricManager.BIOMETRIC_SUCCESS -> weakAndCred
-                biometricManager.canAuthenticate(credOnly) == BiometricManager.BIOMETRIC_SUCCESS -> credOnly
-                else -> 0
-            }
-
-            if (authenticators != 0) {
+            if (biometricManager.canAuthenticate(credOnly) == BiometricManager.BIOMETRIC_SUCCESS) {
                 val prompt = BiometricPrompt(
                     this,
                     ContextCompat.getMainExecutor(this),
@@ -188,11 +254,15 @@ class MainActivity : FragmentActivity() {
                     .setTitle("验证身份以继续播放")
                     .setSubtitle("睡眠定时已锁定")
                     .setDescription(reason)
-                    .setAllowedAuthenticators(authenticators)
+                    .setAllowedAuthenticators(credOnly)
                     .build()
 
-                prompt.authenticate(promptInfo)
-                return
+                try {
+                    prompt.authenticate(promptInfo)
+                    return
+                } catch (_: Exception) {
+                    // Fallback to confirm device credential intent
+                }
             }
         }
 
@@ -488,6 +558,7 @@ private fun QuietPlayerRoot(
                             playbackState = playbackState,
                             resumeTrack = resumeTrack,
                             hasBottomMiniBar = false,
+                            isCompactTablet = true,
                             appVersionName = appVersionName,
                             currentSortOption = currentSortOption,
                             isSelectionMode = isSelectionMode,
@@ -621,6 +692,7 @@ private fun QuietPlayerRoot(
                                 playbackState = playbackState,
                                 resumeTrack = resumeTrack,
                                 hasBottomMiniBar = playbackState.currentTrack != null && !isSelectionMode,
+                                isCompactTablet = false,
                                 appVersionName = appVersionName,
                                 currentSortOption = currentSortOption,
                                 isSelectionMode = isSelectionMode,

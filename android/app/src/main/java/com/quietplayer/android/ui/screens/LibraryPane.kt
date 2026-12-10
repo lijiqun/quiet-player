@@ -1,5 +1,7 @@
 package com.quietplayer.android.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Wifi
@@ -66,6 +69,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -100,6 +104,7 @@ import com.quietplayer.android.model.formatDurationMs
 import com.quietplayer.android.ui.components.WaveformIcon
 import com.quietplayer.android.ui.theme.QpColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -121,6 +126,7 @@ fun LibraryPane(
     playbackState: PlaybackUiState,
     resumeTrack: AudioTrack?,
     hasBottomMiniBar: Boolean,
+    isCompactTablet: Boolean = false,
     appVersionName: String = "",
     currentSortOption: FolderSortOption = FolderSortOption(),
     isSelectionMode: Boolean,
@@ -178,6 +184,62 @@ fun LibraryPane(
 
     val lazyListState = rememberLazyListState()
     var listHeightPx by remember { mutableIntStateOf(0) }
+    val coroutineScope = rememberCoroutineScope()
+    var pendingLocateTrackPath by remember { mutableStateOf<String?>(null) }
+    var highlightedTrackPath by remember { mutableStateOf<String?>(null) }
+    var highlightToken by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(highlightToken) {
+        if (highlightToken > 0) {
+            delay(1400L)
+            highlightedTrackPath = null
+        }
+    }
+
+    suspend fun scrollToTrackInCurrentListing(trackPath: String) {
+        val trackIdx = listing.tracks.indexOfFirst { it.relativePath == trackPath }
+        if (trackIdx < 0) return
+
+        var lazyIdx = 0
+        if (!isSelectionMode && resumeTrack != null) {
+            lazyIdx += 1
+        }
+        if (listing.folders.isNotEmpty()) {
+            lazyIdx += 1 + listing.folders.size
+        }
+        if (listing.tracks.isNotEmpty()) {
+            lazyIdx += 1
+        }
+        lazyIdx += trackIdx
+
+        val scrollOffset = -(listHeightPx / 3).coerceAtLeast(0)
+        if (abs(lazyListState.firstVisibleItemIndex - lazyIdx) > 30) {
+            lazyListState.scrollToItem((lazyIdx - 8).coerceAtLeast(0))
+        }
+        lazyListState.animateScrollToItem(lazyIdx, scrollOffset)
+        highlightedTrackPath = trackPath
+        highlightToken += 1
+    }
+
+    LaunchedEffect(pendingLocateTrackPath, currentFolderPath, listing.tracks) {
+        val target = pendingLocateTrackPath ?: return@LaunchedEffect
+        if (listing.tracks.any { it.relativePath == target }) {
+            pendingLocateTrackPath = null
+            scrollToTrackInCurrentListing(target)
+        }
+    }
+
+    fun locateCurrentPlayingTrack() {
+        val current = playbackState.currentTrack ?: return
+        if (current.folderPath == currentFolderPath) {
+            coroutineScope.launch {
+                scrollToTrackInCurrentListing(current.relativePath)
+            }
+        } else {
+            pendingLocateTrackPath = current.relativePath
+            onOpenFolder(current.folderPath)
+        }
+    }
 
     // Drag-to-select state
     var isDragSelecting by remember { mutableStateOf(false) }
@@ -326,7 +388,12 @@ fun LibraryPane(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+                    .padding(
+                        start = 18.dp,
+                        end = 16.dp,
+                        top = if (isCompactTablet) 8.dp else 12.dp,
+                        bottom = if (isCompactTablet) 6.dp else 10.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (currentFolderPath.isEmpty()) {
@@ -334,7 +401,7 @@ fun LibraryPane(
                         painter = painterResource(id = R.drawable.ic_brand_logo),
                         contentDescription = "静听",
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(if (isCompactTablet) 34.dp else 40.dp)
                             .clip(RoundedCornerShape(10.dp))
                     )
                     Spacer(modifier = Modifier.width(10.dp))
@@ -395,7 +462,7 @@ fun LibraryPane(
                         .background(QpColors.ContainerLinen.copy(alpha = 0.72f))
                         .border(1.dp, QpColors.DividerStroke, CircleShape)
                         .clickable(onClick = onOpenWiFiTransfer)
-                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                        .padding(horizontal = 11.dp, vertical = if (isCompactTablet) 6.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -648,6 +715,7 @@ fun LibraryPane(
                             durationMs = effectiveDur,
                             isPlaying = isPlayingThis,
                             label = if (currentFolderPath.isEmpty()) "继续播放" else "本目录上次听到",
+                            compact = isCompactTablet,
                             onClick = {
                                 if (playbackState.currentTrack?.relativePath == resumeTrack.relativePath) {
                                     onTogglePlayPause()
@@ -656,7 +724,7 @@ fun LibraryPane(
                                 }
                             }
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(if (isCompactTablet) 10.dp else 16.dp))
                     }
                 }
 
@@ -696,6 +764,7 @@ fun LibraryPane(
                                 folder = folder,
                                 isSelectionMode = isSelectionMode,
                                 isSelected = isSelected,
+                                compact = isCompactTablet,
                                 onClick = {
                                     if (isSelectionMode) {
                                         selectedPaths = if (isSelected) {
@@ -719,7 +788,7 @@ fun LibraryPane(
                             )
                         }
                         if (isLast) {
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(if (isCompactTablet) 10.dp else 16.dp))
                         }
                     }
                 }
@@ -762,7 +831,12 @@ fun LibraryPane(
                             ?: 0L
                         val posMs = if (isCurrent) playbackState.currentPositionMs else (prog?.positionMs ?: 0L)
 
-                        GroupedRowShell(isFirst = isFirst, isLast = isLast, isSelected = isSelected) {
+                        GroupedRowShell(
+                            isFirst = isFirst,
+                            isLast = isLast,
+                            isSelected = isSelected,
+                            isHighlighted = highlightedTrackPath == track.relativePath
+                        ) {
                             TrackRowItem(
                                 track = track,
                                 progress = prog,
@@ -771,6 +845,7 @@ fun LibraryPane(
                                 isCurrent = isCurrent,
                                 isSelectionMode = isSelectionMode,
                                 isSelected = isSelected,
+                                compact = isCompactTablet,
                                 onClick = {
                                     if (isSelectionMode) {
                                         selectedPaths = if (isSelected) {
@@ -807,6 +882,38 @@ fun LibraryPane(
                             onImportFolderTree = onImportFolderTree
                         )
                     }
+                }
+            }
+
+            if (playbackState.currentTrack != null && !isSelectionMode) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = 16.dp,
+                            bottom = if (hasBottomMiniBar) 96.dp else 18.dp
+                        )
+                        .shadow(4.dp, CircleShape, ambientColor = QpColors.TextPrimary.copy(alpha = 0.12f))
+                        .clip(CircleShape)
+                        .background(QpColors.SurfaceIvory)
+                        .border(1.dp, QpColors.AccentInkBlue.copy(alpha = 0.32f), CircleShape)
+                        .clickable(onClick = ::locateCurrentPlayingTrack)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MyLocation,
+                        contentDescription = "定位当前播放",
+                        tint = QpColors.AccentInkBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "定位",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = QpColors.AccentInkBlue
+                    )
                 }
             }
         }
@@ -1097,6 +1204,7 @@ private fun GroupedRowShell(
     isFirst: Boolean,
     isLast: Boolean,
     isSelected: Boolean,
+    isHighlighted: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(
@@ -1105,7 +1213,15 @@ private fun GroupedRowShell(
         bottomStart = if (isLast) 18.dp else 0.dp,
         bottomEnd = if (isLast) 18.dp else 0.dp
     )
-    val bg = if (isSelected) QpColors.AccentInkBlueTint else QpColors.SurfaceIvory
+    val bg by animateColorAsState(
+        targetValue = when {
+            isSelected -> QpColors.AccentInkBlueTint
+            isHighlighted -> QpColors.AccentAmberGold.copy(alpha = 0.22f)
+            else -> QpColors.SurfaceIvory
+        },
+        animationSpec = tween(durationMillis = 350),
+        label = "rowBg"
+    )
 
     Column(
         modifier = Modifier
@@ -1209,6 +1325,7 @@ private fun ResumeCard(
     durationMs: Long,
     isPlaying: Boolean,
     label: String,
+    compact: Boolean = false,
     onClick: () -> Unit
 ) {
     Column(
@@ -1223,8 +1340,8 @@ private fun ResumeCard(
             .background(QpColors.SurfaceIvory)
             .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(if (compact) 12.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)
     ) {
         Box(
             modifier = Modifier
@@ -1242,11 +1359,11 @@ private fun ResumeCard(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 14.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(if (compact) 38.dp else 44.dp)
                     .clip(CircleShape)
                     .background(QpColors.AccentInkBlue),
                 contentAlignment = Alignment.Center
@@ -1255,20 +1372,20 @@ private fun ResumeCard(
                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = null,
                     tint = QpColors.SurfaceIvory,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(if (compact) 20.dp else 24.dp)
                 )
             }
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)
             ) {
                 Text(
                     text = title,
-                    fontSize = 16.sp,
+                    fontSize = if (compact) 15.sp else 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = QpColors.TextPrimary,
-                    maxLines = 2,
+                    maxLines = if (compact) 1 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 val sub = buildString {
@@ -1316,6 +1433,7 @@ private fun FolderRowItem(
     folder: LibraryFolder,
     isSelectionMode: Boolean,
     isSelected: Boolean,
+    compact: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -1323,7 +1441,7 @@ private fun FolderRowItem(
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = if (compact) 10.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (isSelectionMode) {
@@ -1340,11 +1458,11 @@ private fun FolderRowItem(
         Spacer(modifier = Modifier.width(14.dp))
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 3.dp)
         ) {
             Text(
                 text = folder.name,
-                fontSize = 16.sp,
+                fontSize = if (compact) 15.sp else 16.sp,
                 fontWeight = FontWeight.Medium,
                 color = QpColors.TextPrimary,
                 maxLines = 1,
@@ -1386,6 +1504,7 @@ private fun TrackRowItem(
     isCurrent: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
+    compact: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -1396,7 +1515,7 @@ private fun TrackRowItem(
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = if (compact) 10.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (isSelectionMode) {
@@ -1415,14 +1534,14 @@ private fun TrackRowItem(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)
         ) {
             Text(
                 text = track.title,
-                fontSize = 16.sp,
+                fontSize = if (compact) 15.sp else 16.sp,
                 fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (isCurrent) QpColors.AccentInkBlue else QpColors.TextPrimary,
-                maxLines = 2,
+                maxLines = if (compact) 1 else 2,
                 overflow = TextOverflow.Ellipsis
             )
 

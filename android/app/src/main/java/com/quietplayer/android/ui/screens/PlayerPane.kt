@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -132,19 +133,27 @@ fun PlayerPane(
     val displayedMs = (currentRatio * totalMs).toLong()
     val remainingMs = (playbackState.durationMs - displayedMs).coerceAtLeast(0L)
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(QpColors.BgParchment),
         contentAlignment = Alignment.Center
     ) {
+        val compactTablet = isEmbeddedPane
+        val coverSize = minOf(
+            (maxHeight - 296.dp).coerceIn(112.dp, 220.dp),
+            (maxWidth * 0.46f).coerceIn(112.dp, 220.dp)
+        )
+        val needFallbackScroll = if (compactTablet) maxHeight < 420.dp else true
+
         Column(
             modifier = Modifier
                 .widthIn(max = 520.dp)
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = if (isEmbeddedPane) 20.dp else 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .then(if (needFallbackScroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(horizontal = 24.dp, vertical = if (compactTablet) 10.dp else 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = if (!needFallbackScroll) Arrangement.Center else Arrangement.Top
         ) {
             // Top bar
             if (!isEmbeddedPane) {
@@ -209,34 +218,42 @@ fun PlayerPane(
             } else {
                 Text(
                     text = "${track.displayFolderName} · 第 ${playbackState.currentIndex + 1} / ${playbackState.queue.size.coerceAtLeast(1)} 集",
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     color = QpColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Spacer(modifier = Modifier.weight(0.5f, fill = true))
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Cover Artwork
-            BookCoverArtwork(
-                sleepTimerMode = playbackState.sleepTimerMode,
-                sleepRemainingSeconds = playbackState.sleepRemainingSeconds,
-                modifier = Modifier
-                    .fillMaxWidth(0.76f)
-                    .widthIn(max = if (isEmbeddedPane) 270.dp else 300.dp)
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
+            if (compactTablet) {
+                Spacer(modifier = Modifier.height(10.dp))
+                BookCoverArtwork(
+                    sleepTimerMode = playbackState.sleepTimerMode,
+                    sleepRemainingSeconds = playbackState.sleepRemainingSeconds,
+                    compact = coverSize < 175.dp,
+                    modifier = Modifier.size(coverSize)
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+            } else {
+                Spacer(modifier = Modifier.weight(0.5f, fill = true))
+                Spacer(modifier = Modifier.height(14.dp))
+                BookCoverArtwork(
+                    sleepTimerMode = playbackState.sleepTimerMode,
+                    sleepRemainingSeconds = playbackState.sleepRemainingSeconds,
+                    modifier = Modifier
+                        .fillMaxWidth(0.76f)
+                        .widthIn(max = 300.dp)
+                )
+                Spacer(modifier = Modifier.height(24.dp))
+            }
 
             // Title & Episode index
             Text(
                 text = track.title,
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Bold,
-                fontSize = 22.sp,
-                lineHeight = 30.sp,
+                fontSize = if (compactTablet) 19.sp else 22.sp,
+                lineHeight = if (compactTablet) 24.sp else 30.sp,
                 color = QpColors.TextPrimary,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
@@ -254,12 +271,13 @@ fun PlayerPane(
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(if (compactTablet) 10.dp else 20.dp))
 
             // Custom Circle-Thumb Slider & Time Labels
             QpCircleSlider(
                 value = currentRatio,
                 isDragging = isDragging,
+                compact = compactTablet,
                 onValueChange = { newVal ->
                     isDragging = true
                     dragRatio = newVal
@@ -290,7 +308,7 @@ fun PlayerPane(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(if (compactTablet) 8.dp else 16.dp))
 
             // 5 Playback Buttons
             Row(
@@ -301,19 +319,19 @@ fun PlayerPane(
                 IconButton(
                     onClick = onPlayPrevious,
                     enabled = playbackState.canPlayPrevious || playbackState.currentPositionMs > 5000L,
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(if (compactTablet) 42.dp else 44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipPrevious,
                         contentDescription = "上一集",
                         tint = QpColors.AccentInkBlue,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(if (compactTablet) 28.dp else 30.dp)
                     )
                 }
 
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(if (compactTablet) 42.dp else 46.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onSkipBackward),
                     contentAlignment = Alignment.Center
@@ -321,10 +339,13 @@ fun PlayerPane(
                     SkipSecondsIcon(isForward = false, label = "15")
                 }
 
-                Box(modifier = Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier.size(if (compactTablet) 64.dp else 72.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     Box(
                         modifier = Modifier
-                            .size(68.dp)
+                            .size(if (compactTablet) 60.dp else 68.dp)
                             .clip(CircleShape)
                             .background(QpColors.AccentInkBlue)
                             .clickable(onClick = onTogglePlayPause),
@@ -334,14 +355,14 @@ fun PlayerPane(
                             imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (playbackState.isPlaying) "暂停" else "播放",
                             tint = QpColors.SurfaceIvory,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(if (compactTablet) 32.dp else 36.dp)
                         )
                     }
                     if (playbackState.isSleepLocked && !playbackState.isPlaying) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .size(24.dp)
+                                .size(if (compactTablet) 22.dp else 24.dp)
                                 .clip(CircleShape)
                                 .background(QpColors.AccentAmberGold)
                                 .border(2.dp, QpColors.BgParchment, CircleShape),
@@ -351,7 +372,7 @@ fun PlayerPane(
                                 imageVector = Icons.Rounded.Lock,
                                 contentDescription = "需要系统解锁",
                                 tint = QpColors.SurfaceIvory,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(if (compactTablet) 12.dp else 13.dp)
                             )
                         }
                     }
@@ -359,7 +380,7 @@ fun PlayerPane(
 
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(if (compactTablet) 42.dp else 46.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onSkipForward),
                     contentAlignment = Alignment.Center
@@ -370,18 +391,18 @@ fun PlayerPane(
                 IconButton(
                     onClick = onPlayNext,
                     enabled = playbackState.canPlayNext,
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(if (compactTablet) 42.dp else 44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "下一集",
                         tint = if (playbackState.canPlayNext) QpColors.AccentInkBlue else QpColors.ProgressTrack,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(if (compactTablet) 28.dp else 30.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(if (compactTablet) 12.dp else 22.dp))
 
             // 3 Unified Bottom Action Icon Cards
             Row(
@@ -394,13 +415,14 @@ fun PlayerPane(
                     isHighlighted = speedActive,
                     label = formatRateLabel(playbackState.playbackRate),
                     labelColor = if (speedActive) QpColors.AccentInkBlue else QpColors.TextSecondary,
+                    compact = compactTablet,
                     onClick = onOpenSpeedSheet
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Speed,
                         contentDescription = "倍速",
                         tint = if (speedActive) QpColors.AccentInkBlue else QpColors.TextPrimary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(if (compactTablet) 20.dp else 22.dp)
                     )
                 }
 
@@ -415,6 +437,7 @@ fun PlayerPane(
                     isHighlighted = sleepActive,
                     label = sleepLabel,
                     labelColor = if (sleepActive) QpColors.AccentInkBlue else QpColors.TextSecondary,
+                    compact = compactTablet,
                     onClick = onOpenSleepSheet
                 ) {
                     if (playbackState.sleepTimerMode is SleepTimerMode.AfterMinutes) {
@@ -422,11 +445,11 @@ fun PlayerPane(
                             imageVector = Icons.Rounded.Timelapse,
                             contentDescription = "睡眠定时",
                             tint = QpColors.AccentInkBlue,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(if (compactTablet) 20.dp else 22.dp)
                         )
                     } else {
                         CrescentMoonIcon(
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(if (compactTablet) 18.dp else 20.dp),
                             color = if (sleepActive) QpColors.AccentAmberGold else QpColors.TextPrimary
                         )
                     }
@@ -437,19 +460,22 @@ fun PlayerPane(
                     isHighlighted = false,
                     label = "目录",
                     labelColor = QpColors.TextSecondary,
+                    compact = compactTablet,
                     onClick = onOpenQueueSheet
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
                         contentDescription = "目录",
                         tint = QpColors.TextPrimary,
-                        modifier = Modifier.size(23.dp)
+                        modifier = Modifier.size(if (compactTablet) 21.dp else 23.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.weight(0.5f, fill = true))
-            Spacer(modifier = Modifier.height(8.dp))
+            if (!compactTablet) {
+                Spacer(modifier = Modifier.weight(0.5f, fill = true))
+                Spacer(modifier = Modifier.height(8.dp))
+            }
         }
     }
 }
@@ -460,6 +486,7 @@ private fun ActionIconCard(
     isHighlighted: Boolean,
     label: String,
     labelColor: androidx.compose.ui.graphics.Color,
+    compact: Boolean = false,
     onClick: () -> Unit,
     iconContent: @Composable () -> Unit
 ) {
@@ -469,7 +496,7 @@ private fun ActionIconCard(
 
     Column(
         modifier = modifier
-            .height(64.dp)
+            .height(if (compact) 52.dp else 64.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .border(borderWidth, borderColor, RoundedCornerShape(14.dp))
@@ -479,15 +506,15 @@ private fun ActionIconCard(
         verticalArrangement = Arrangement.Center
     ) {
         Box(
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(if (compact) 20.dp else 24.dp),
             contentAlignment = Alignment.Center
         ) {
             iconContent()
         }
-        Spacer(modifier = Modifier.height(5.dp))
+        Spacer(modifier = Modifier.height(if (compact) 3.dp else 5.dp))
         Text(
             text = label,
-            fontSize = 12.sp,
+            fontSize = if (compact) 11.sp else 12.sp,
             fontWeight = if (isHighlighted) FontWeight.SemiBold else FontWeight.Medium,
             color = labelColor,
             maxLines = 1,
@@ -558,6 +585,7 @@ private fun SkipSecondsIcon(isForward: Boolean, label: String) {
 private fun QpCircleSlider(
     value: Float,
     isDragging: Boolean,
+    compact: Boolean = false,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: (Float) -> Unit,
     modifier: Modifier = Modifier
@@ -575,7 +603,7 @@ private fun QpCircleSlider(
 
     Box(
         modifier = modifier
-            .height(34.dp)
+            .height(if (compact) 28.dp else 34.dp)
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
                 detectTapGestures { offset ->

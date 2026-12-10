@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -177,22 +178,23 @@ fun ListeningLogScreen(
         DayKey(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(QpColors.BgParchment),
-        horizontalAlignment = Alignment.CenterHorizontally
+        contentAlignment = Alignment.TopCenter
     ) {
+        val isTabletWide = maxWidth >= 720.dp
         Column(
             modifier = Modifier
-                .widthIn(max = 720.dp)
+                .widthIn(max = if (isTabletWide) 980.dp else 720.dp)
                 .fillMaxSize()
         ) {
             // Top Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = if (isTabletWide) 6.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
@@ -371,8 +373,8 @@ fun ListeningLogScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(bottom = if (isTabletWide) 4.dp else 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isTabletWide) 6.dp else 8.dp)
                 ) {
                     // Year row
                     LazyRow(

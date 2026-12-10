@@ -8,10 +8,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,9 +22,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -94,197 +99,171 @@ fun WiFiTransferScreen(
         }
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(QpColors.BgParchment),
-        horizontalAlignment = Alignment.CenterHorizontally
+        contentAlignment = Alignment.TopCenter
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 680.dp)
-                .fillMaxSize()
-        ) {
-        // Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "返回",
-                    tint = QpColors.TextPrimary
-                )
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "Wi-Fi 无线传书",
-                fontFamily = FontFamily.Serif,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = QpColors.TextPrimary
-            )
+        val isTabletWide = maxWidth >= 720.dp
+        val handleCopyUrl = { url: String ->
+            clipboard.setText(AnnotatedString(url))
+            copied = true
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+        Column(
+            modifier = Modifier
+                .widthIn(max = if (isTabletWide) 1080.dp else 680.dp)
+                .fillMaxSize()
         ) {
-            // Card 1: Service switch + HTTP URL
-            item(key = "server_card") {
-                Column(
+            // Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = if (isTabletWide) 6.dp else 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回",
+                        tint = QpColors.TextPrimary
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Wi-Fi 无线传书",
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = QpColors.TextPrimary
+                )
+            }
+
+            if (isTabletWide) {
+                Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(QpColors.SurfaceIvory)
-                        .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(18.dp))
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .fillMaxSize()
+                        .padding(horizontal = 18.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier
+                            .weight(0.48f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (serverState.isRunning) QpColors.StatusMossGreen else QpColors.TextSecondary.copy(alpha = 0.4f)
-                                )
+                        WiFiServerControlCard(
+                            serverState = serverState,
+                            copied = copied,
+                            compact = true,
+                            onStartServer = onStartServer,
+                            onStopServer = onStopServer,
+                            onCopyUrl = handleCopyUrl
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = if (serverState.isRunning) "局域网传书已开启" else "局域网传书未开启",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = QpColors.TextPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(
-                            checked = serverState.isRunning,
-                            onCheckedChange = { enabled ->
-                                if (enabled) onStartServer() else onStopServer()
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = QpColors.SurfaceIvory,
-                                checkedTrackColor = QpColors.AccentInkBlue,
-                                uncheckedThumbColor = QpColors.SurfaceIvory,
-                                uncheckedTrackColor = QpColors.ProgressTrack
-                            )
-                        )
+                        WiFiStepsCard(compact = true)
                     }
-
-                    val url = serverState.url
-                    if (serverState.isRunning && url != null) {
-                        DashedRoundedBox(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 2.dp)
-                        ) {
-                            SelectionContainer {
-                                Text(
-                                    text = url,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = QpColors.AccentInkBlue,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp)
-                                )
-                            }
-                        }
-
-                        Button(
-                            onClick = {
-                                clipboard.setText(AnnotatedString(url))
-                                copied = true
-                            },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(containerColor = QpColors.AccentInkBlue),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                        ) {
-                            Text(
-                                text = if (copied) "已复制 HTTP 地址" else "复制 HTTP 地址",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = QpColors.SurfaceIvory
-                            )
-                        }
-                    }
-
-                    if (serverState.error != null) {
-                        Text(
-                            text = serverState.error,
-                            fontSize = 13.sp,
-                            color = QpColors.StatusCancelRed
-                        )
-                    }
-
-                    Text(
-                        text = "开启传书期间将保持屏幕常亮，支持电脑浏览器建文件夹并拖拽上传整文件夹",
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                        color = QpColors.TextSecondary
-                    )
-                }
-            }
-
-            // Card 2: 3 steps
-            item(key = "steps_card") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(QpColors.SurfaceIvory)
-                        .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(18.dp))
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    StepLine(number = "1", text = "确保手机/平板与电脑连接同一个 Wi-Fi 网络")
-                    StepLine(number = "2", text = "在电脑浏览器输入上方 http:// 地址")
-                    StepLine(number = "3", text = "在网页中可新建文件夹、上传单曲或拖拽整个音频文件夹")
-                }
-            }
-
-            // Card 3: Live Logs
-            item(key = "logs_card") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "实时传输记录（本次已接收 ${serverState.uploadedCount} 个文件）",
-                        fontSize = 13.sp,
-                        color = QpColors.TextSecondary,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    )
 
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(QpColors.SurfaceIvory)
-                            .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(18.dp))
+                            .weight(0.52f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (serverState.logs.isEmpty()) {
+                        Text(
+                            text = "实时传输记录（本次已接收 ${serverState.uploadedCount} 个文件）",
+                            fontSize = 13.sp,
+                            color = QpColors.TextSecondary,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(QpColors.SurfaceIvory)
+                                .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(18.dp))
+                        ) {
+                            if (serverState.logs.isEmpty()) {
+                                item(key = "empty_logs") {
+                                    Text(
+                                        text = "暂无传输记录，电脑上传文件后会实时显示在这里",
+                                        fontSize = 13.sp,
+                                        color = QpColors.TextSecondary,
+                                        modifier = Modifier.padding(18.dp)
+                                    )
+                                }
+                            } else {
+                                itemsIndexed(serverState.logs, key = { idx, log -> "${log.timestampMillis}_$idx" }) { idx, log ->
+                                    TransferLogRow(entry = log)
+                                    if (idx < serverState.logs.lastIndex) {
+                                        HorizontalDivider(
+                                            color = QpColors.DividerStroke,
+                                            thickness = 0.8.dp,
+                                            modifier = Modifier.padding(horizontal = 16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    item(key = "server_card") {
+                        WiFiServerControlCard(
+                            serverState = serverState,
+                            copied = copied,
+                            compact = false,
+                            onStartServer = onStartServer,
+                            onStopServer = onStopServer,
+                            onCopyUrl = handleCopyUrl
+                        )
+                    }
+
+                    item(key = "steps_card") {
+                        WiFiStepsCard(compact = false)
+                    }
+
+                    item(key = "logs_card") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "暂无传输记录，电脑上传文件后会实时显示在这里",
+                                text = "实时传输记录（本次已接收 ${serverState.uploadedCount} 个文件）",
                                 fontSize = 13.sp,
                                 color = QpColors.TextSecondary,
-                                modifier = Modifier.padding(18.dp)
+                                modifier = Modifier.padding(horizontal = 4.dp)
                             )
-                        } else {
-                            serverState.logs.forEachIndexed { idx, log ->
-                                TransferLogRow(entry = log)
-                                if (idx < serverState.logs.lastIndex) {
-                                    HorizontalDivider(
-                                        color = QpColors.DividerStroke,
-                                        thickness = 0.8.dp,
-                                        modifier = Modifier.padding(horizontal = 16.dp)
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(QpColors.SurfaceIvory)
+                                    .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(18.dp))
+                            ) {
+                                if (serverState.logs.isEmpty()) {
+                                    Text(
+                                        text = "暂无传输记录，电脑上传文件后会实时显示在这里",
+                                        fontSize = 13.sp,
+                                        color = QpColors.TextSecondary,
+                                        modifier = Modifier.padding(18.dp)
                                     )
+                                } else {
+                                    serverState.logs.forEachIndexed { idx, log ->
+                                        TransferLogRow(entry = log)
+                                        if (idx < serverState.logs.lastIndex) {
+                                            HorizontalDivider(
+                                                color = QpColors.DividerStroke,
+                                                thickness = 0.8.dp,
+                                                modifier = Modifier.padding(horizontal = 16.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -292,7 +271,131 @@ fun WiFiTransferScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WiFiServerControlCard(
+    serverState: WiFiServerState,
+    copied: Boolean,
+    compact: Boolean,
+    onStartServer: () -> Unit,
+    onStopServer: () -> Unit,
+    onCopyUrl: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(QpColors.SurfaceIvory)
+            .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(18.dp))
+            .padding(if (compact) 14.dp else 18.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (serverState.isRunning) QpColors.StatusMossGreen else QpColors.TextSecondary.copy(alpha = 0.4f)
+                    )
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = if (serverState.isRunning) "局域网传书已开启" else "局域网传书未开启",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = QpColors.TextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            Switch(
+                checked = serverState.isRunning,
+                onCheckedChange = { enabled ->
+                    if (enabled) onStartServer() else onStopServer()
+                },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = QpColors.SurfaceIvory,
+                    checkedTrackColor = QpColors.AccentInkBlue,
+                    uncheckedThumbColor = QpColors.SurfaceIvory,
+                    uncheckedTrackColor = QpColors.ProgressTrack
+                )
+            )
         }
+
+        val url = serverState.url
+        if (serverState.isRunning && url != null) {
+            DashedRoundedBox(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp)
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = url,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = if (compact) 18.sp else 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = QpColors.AccentInkBlue,
+                        modifier = Modifier.padding(
+                            horizontal = 14.dp,
+                            vertical = if (compact) 12.dp else 18.dp
+                        )
+                    )
+                }
+            }
+
+            Button(
+                onClick = { onCopyUrl(url) },
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = QpColors.AccentInkBlue),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (compact) 42.dp else 48.dp)
+            ) {
+                Text(
+                    text = if (copied) "已复制 HTTP 地址" else "复制 HTTP 地址",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = QpColors.SurfaceIvory
+                )
+            }
+        }
+
+        if (serverState.error != null) {
+            Text(
+                text = serverState.error,
+                fontSize = 13.sp,
+                color = QpColors.StatusCancelRed
+            )
+        }
+
+        Text(
+            text = "开启传书期间将保持屏幕常亮，支持电脑浏览器建文件夹并拖拽上传整文件夹",
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            color = QpColors.TextSecondary
+        )
+    }
+}
+
+@Composable
+private fun WiFiStepsCard(compact: Boolean) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(QpColors.SurfaceIvory)
+            .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(18.dp))
+            .padding(if (compact) 14.dp else 18.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp)
+    ) {
+        StepLine(number = "1", text = "确保手机/平板与电脑连接同一个 Wi-Fi 网络")
+        StepLine(number = "2", text = "在电脑浏览器输入上方 http:// 地址")
+        StepLine(number = "3", text = "在网页中可新建文件夹、上传单曲或拖拽整个音频文件夹")
     }
 }
 

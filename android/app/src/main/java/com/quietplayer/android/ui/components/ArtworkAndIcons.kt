@@ -100,18 +100,20 @@ fun WaveformIcon(
 fun BookCoverArtwork(
     sleepTimerMode: SleepTimerMode,
     sleepRemainingSeconds: Int,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val cornerRadius = if (compact) 20.dp else 26.dp
     Box(
         modifier = modifier
             .aspectRatio(1f)
             .shadow(
-                elevation = 16.dp,
-                shape = RoundedCornerShape(26.dp),
+                elevation = if (compact) 12.dp else 16.dp,
+                shape = RoundedCornerShape(cornerRadius),
                 ambientColor = QpColors.AccentInkBlueDark.copy(alpha = 0.25f),
                 spotColor = QpColors.AccentInkBlueDark.copy(alpha = 0.25f)
             )
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(cornerRadius))
             .background(
                 Brush.linearGradient(
                     colors = listOf(
@@ -189,22 +191,29 @@ fun BookCoverArtwork(
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 18.dp, start = 16.dp, end = 16.dp)
+                    .padding(
+                        bottom = if (compact) 10.dp else 18.dp,
+                        start = if (compact) 10.dp else 16.dp,
+                        end = if (compact) 10.dp else 16.dp
+                    )
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.16f))
                     .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                    .padding(
+                        horizontal = if (compact) 10.dp else 14.dp,
+                        vertical = if (compact) 5.dp else 7.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CrescentMoonIcon(
-                    modifier = Modifier.size(13.dp),
+                    modifier = Modifier.size(if (compact) 11.dp else 13.dp),
                     color = QpColors.AccentAmberGoldLight
                 )
-                Spacer(modifier = Modifier.width(7.dp))
+                Spacer(modifier = Modifier.width(if (compact) 5.dp else 7.dp))
                 Text(
                     text = badgeText,
                     color = Color.White,
-                    fontSize = 12.sp,
+                    fontSize = if (compact) 11.sp else 12.sp,
                     fontWeight = FontWeight.Medium
                 )
             }
