@@ -261,7 +261,7 @@ fun GitHubSyncScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(QpColors.StatusSuccessGreen.copy(alpha = 0.10f))
+                                .background(QpColors.StatusMossGreen.copy(alpha = 0.10f))
                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -269,13 +269,13 @@ fun GitHubSyncScreen(
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
                                 contentDescription = null,
-                                tint = QpColors.StatusSuccessGreen,
+                                tint = QpColors.StatusMossGreen,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = syncUiState.lastResultMessage,
                                 fontSize = 12.sp,
-                                color = QpColors.StatusSuccessGreen
+                                color = QpColors.StatusMossGreen
                             )
                         }
                     }
