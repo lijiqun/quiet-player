@@ -35,3 +35,10 @@
 - **暖纸书卷极简风 Design Tokens**：主背景 `#F7F3EB`、象牙白表面 `#FFFDF9`、次级底色 `#EFE9DC`、描边 `#E5DDD0`、主文字 `#1E2430`、次文字 `#687082`、深墨蓝 `#26467A`、琥珀暖金 `#C68B3C`、青苔绿 `#3E8E6E`（定义于 `android/app/src/main/res/values/colors.xml` 与 `Theme.kt`）。
 - **后台锁屏播放**：通过 `PlaybackService : MediaSessionService` 托管前台媒体服务，切集保留倍速、支持按集数自动停止与按分钟淡出停止。
 - **固定自签名**：Release 签名由 GitHub Repository Secrets 注入（本地备份于 `build/keystore/quietplayer-release.jks`，不入 Git），保证升级可直接覆盖安装。
+
+## 版本号递增规范（强制执行）
+每次修改代码并重新构建安装包时，**必须同步递增**语义化版本号（`MAJOR.MINOR.PATCH`）与整数构建号（Android `versionCode` / iOS `CURRENT_PROJECT_VERSION`），严禁复用旧版本号：
+- **MAJOR（主版本号，如 `1.x.x → 2.0.0`）**：架构重构、不兼容的本地数据变更或产品大改版。
+- **MINOR（次版本号，如 `1.0.0 → 1.1.0`）**：新增独立功能模块或多项核心体验升级（例如批量删除、系统解锁校验、播放器核心交互新增等）。
+- **PATCH（修订号，如 `1.1.0 → 1.1.1`）**：Bug 修复、UI 细节微调、文案或性能优化。
+- **产物命名**：Android 构建出的 APK 自动命名为 `QuietPlayer-v<versionName>.apk`。

@@ -69,11 +69,13 @@ jobs:
 
       - name: Stage APK Artifact
         run: |
+          VERSION_NAME=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/app/build.gradle.kts | head -n1)
+          VERSION_NAME=${VERSION_NAME:-1.0.0}
           mkdir -p "$RUNNER_TEMP/apk-out"
-          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/apk-out/QuietPlayer-android-release.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/apk-out/QuietPlayer-v${VERSION_NAME}.apk"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: QuietPlayer-android-apk
-          path: ${{ runner.temp }}/apk-out/QuietPlayer-android-release.apk
+          path: ${{ runner.temp }}/apk-out/QuietPlayer-v*.apk

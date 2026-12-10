@@ -202,6 +202,13 @@ private fun QuietPlayerRoot(
     val cachedDurations by app.libraryRepository.cachedDurations.collectAsStateWithLifecycle()
     val playbackState by app.playbackEngine.uiState.collectAsStateWithLifecycle()
     val serverState by app.wifiTransferServer.state.collectAsStateWithLifecycle()
+    val appVersionName = remember(app) {
+        try {
+            app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
 
     var currentFolderPath by rememberSaveable { mutableStateOf("") }
     var isSelectionMode by rememberSaveable { mutableStateOf(false) }
@@ -341,6 +348,7 @@ private fun QuietPlayerRoot(
                             playbackState = playbackState,
                             resumeTrack = resumeTrack,
                             hasBottomMiniBar = false,
+                            appVersionName = appVersionName,
                             isSelectionMode = isSelectionMode,
                             onSelectionModeChange = { isSelectionMode = it },
                             onNavigateBack = {
@@ -470,6 +478,7 @@ private fun QuietPlayerRoot(
                                 playbackState = playbackState,
                                 resumeTrack = resumeTrack,
                                 hasBottomMiniBar = playbackState.currentTrack != null && !isSelectionMode,
+                                appVersionName = appVersionName,
                                 isSelectionMode = isSelectionMode,
                                 onSelectionModeChange = { isSelectionMode = it },
                                 onNavigateBack = {

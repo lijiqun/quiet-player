@@ -116,6 +116,7 @@ fun LibraryPane(
     playbackState: PlaybackUiState,
     resumeTrack: AudioTrack?,
     hasBottomMiniBar: Boolean,
+    appVersionName: String = "",
     isSelectionMode: Boolean,
     onSelectionModeChange: (Boolean) -> Unit,
     onNavigateBack: () -> Unit,
@@ -451,6 +452,24 @@ fun LibraryPane(
                                     selectedPaths = emptySet()
                                     onSelectionModeChange(true)
                                 }
+                            )
+                        }
+                        if (appVersionName.isNotBlank()) {
+                            HorizontalDivider(
+                                color = QpColors.DividerStroke,
+                                thickness = 0.8.dp,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "静听 v$appVersionName",
+                                        fontSize = 12.sp,
+                                        color = QpColors.TextSecondary
+                                    )
+                                },
+                                enabled = false,
+                                onClick = {}
                             )
                         }
                     }
