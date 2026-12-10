@@ -16,3 +16,12 @@ build/
 # SwiftPM
 .swiftpm/
 Package.resolved
+
+# Android & Keystore
+*.jks
+*.keystore
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/

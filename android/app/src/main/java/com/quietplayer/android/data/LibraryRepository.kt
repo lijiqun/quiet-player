@@ -1,0 +1,467 @@
+package com.quietplayer.android.data
+
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.documentfile.provider.DocumentFile
+import com.quietplayer.android.model.AudioFormats
+import com.quietplayer.android.model.AudioTrack
+import com.quietplayer.android.model.LibraryFolder
+import com.quietplayer.android.model.NaturalOrderComparator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.InputStream
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+
+data class DirectoryListing(
+    val folders: List<LibraryFolder>,
+    val tracks: List<AudioTrack>
+)
+
+data class ImportSummary(
+    val importedCount: Int,
+    val errors: List<String>
+)
+
+class LibraryRepository(
+    private val context: Context,
+    private val progressStore: ProgressStore
+) {
+    val libraryRoot: File = File(context.filesDir, "library").apply {
+        if (!exists()) mkdirs()
+    }
+
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val durationCache = ConcurrentHashMap<String, Long>()
+    private val loadingDurations = Collections.synchronizedSet(mutableSetOf<String>())
+
+    private val _libraryVersion = MutableStateFlow(0)
+    val libraryVersion: StateFlow<Int> = _libraryVersion.asStateFlow()
+
+    private val _cachedDurations = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val cachedDurations: StateFlow<Map<String, Long>> = _cachedDurations.asStateFlow()
+
+    fun notifyChanged() {
+        _libraryVersion.value += 1
+    }
+
+    fun normalizeRelativePath(rawPath: String): String {
+        val parts = rawPath.replace('\\', '/')
+            .trim()
+            .split('/')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != "." }
+        if (".." in parts) return ""
+        return parts.joinToString("/")
+    }
+
+    fun isValidRelativePath(rawPath: String): Boolean {
+        val parts = rawPath.replace('\\', '/').split('/')
+        return ".." !in parts
+    }
+
+    fun resolveSafeFile(relativePath: String): File? {
+        if (!isValidRelativePath(relativePath)) return null
+        val clean = normalizeRelativePath(relativePath)
+        val rootCanonical = libraryRoot.canonicalFile
+        val target = if (clean.isEmpty()) rootCanonical else File(rootCanonical, clean).canonicalFile
+        val rootPath = rootCanonical.path
+        return if (target.path == rootPath || target.path.startsWith("$rootPath${File.separator}")) {
+            target
+        } else {
+            null
+        }
+    }
+
+    fun listContents(relativeFolderPath: String): DirectoryListing {
+        if (!libraryRoot.exists()) libraryRoot.mkdirs()
+        val dir = resolveSafeFile(relativeFolderPath) ?: return DirectoryListing(emptyList(), emptyList())
+        if (!dir.exists() || !dir.isDirectory) return DirectoryListing(emptyList(), emptyList())
+
+        val cleanFolder = normalizeRelativePath(relativeFolderPath)
+        val children = dir.listFiles() ?: return DirectoryListing(emptyList(), emptyList())
+
+        val folders = mutableListOf<LibraryFolder>()
+        val tracks = mutableListOf<AudioTrack>()
+
+        for (file in children) {
+            val name = file.name
+            if (name.startsWith(".")) continue
+            val relPath = if (cleanFolder.isEmpty()) name else "$cleanFolder/$name"
+
+            if (file.isDirectory) {
+                val (trackCount, subCount) = countRecursively(file)
+                val resumeIdx = computeResumeIndexForFolder(file, relPath)
+                folders.add(
+                    LibraryFolder(
+                        name = name,
+                        relativePath = relPath,
+                        trackCount = trackCount,
+                        subfolderCount = subCount,
+                        resumeIndex = resumeIdx,
+                        modifiedAt = file.lastModified()
+                    )
+                )
+            } else if (AudioFormats.isSupportedExtension(file.extension)) {
+                val cached = durationCache[relPath]
+                    ?: progressStore.progressFor(relPath)?.durationMs?.takeIf { it > 0L }
+                tracks.add(
+                    AudioTrack(
+                        title = file.nameWithoutExtension,
+                        fileName = name,
+                        relativePath = relPath,
+                        folderPath = cleanFolder,
+                        fileSize = file.length(),
+                        durationMs = cached,
+                        modifiedAt = file.lastModified()
+                    )
+                )
+            }
+        }
+
+        folders.sortWith { a, b -> NaturalOrderComparator.compare(a.name, b.name) }
+        tracks.sortWith { a, b -> NaturalOrderComparator.compare(a.fileName, b.fileName) }
+        return DirectoryListing(folders, tracks)
+    }
+
+    fun trackAt(relativePath: String): AudioTrack? {
+        val clean = normalizeRelativePath(relativePath)
+        if (clean.isEmpty()) return null
+        val file = resolveSafeFile(clean) ?: return null
+        if (!file.exists() || !file.isFile) return null
+        if (!AudioFormats.isSupportedExtension(file.extension)) return null
+
+        val folderPath = clean.substringBeforeLast('/', "")
+        val cached = durationCache[clean]
+            ?: progressStore.progressFor(clean)?.durationMs?.takeIf { it > 0L }
+        return AudioTrack(
+            title = file.nameWithoutExtension,
+            fileName = file.name,
+            relativePath = clean,
+            folderPath = folderPath,
+            fileSize = file.length(),
+            durationMs = cached,
+            modifiedAt = file.lastModified()
+        )
+    }
+
+    fun siblingTracks(track: AudioTrack): List<AudioTrack> {
+        return listContents(track.folderPath).tracks
+    }
+
+    fun createFolder(name: String, parentRelativePath: String): Result<String> {
+        val trimmed = name.trim()
+        if (!isValidFileName(trimmed)) {
+            return Result.failure(IllegalArgumentException("文件夹名称不能为空，且不能包含 / \\ : 或 .."))
+        }
+        val parentDir = resolveSafeFile(parentRelativePath)
+            ?: return Result.failure(IllegalArgumentException("目标路径不合法"))
+        if (!parentDir.exists()) parentDir.mkdirs()
+
+        val targetDir = File(parentDir, trimmed)
+        if (targetDir.exists()) {
+            return Result.failure(IllegalStateException("同名文件或文件夹已存在"))
+        }
+        return if (targetDir.mkdirs()) {
+            val cleanParent = normalizeRelativePath(parentRelativePath)
+            val rel = if (cleanParent.isEmpty()) trimmed else "$cleanParent/$trimmed"
+            notifyChanged()
+            Result.success(rel)
+        } else {
+            Result.failure(IllegalStateException("创建文件夹失败"))
+        }
+    }
+
+    fun deleteItem(relativePath: String): Result<Unit> {
+        val clean = normalizeRelativePath(relativePath)
+        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("不能删除根目录"))
+        val target = resolveSafeFile(clean)
+            ?: return Result.failure(IllegalArgumentException("目标路径不合法"))
+        if (!target.exists()) return Result.failure(IllegalStateException("文件或文件夹不存在"))
+
+        val isDir = target.isDirectory
+        val deleted = target.deleteRecursively()
+        if (!deleted) return Result.failure(IllegalStateException("删除失败"))
+
+        if (isDir) {
+            val prefix = "$clean/"
+            durationCache.keys.filter { it.startsWith(prefix) }.forEach { durationCache.remove(it) }
+        } else {
+            durationCache.remove(clean)
+        }
+        _cachedDurations.value = durationCache.toMap()
+        progressStore.handleDelete(clean, isDir)
+        notifyChanged()
+        return Result.success(Unit)
+    }
+
+    fun renameItem(relativePath: String, newName: String): Result<String> {
+        val clean = normalizeRelativePath(relativePath)
+        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("目标路径不合法"))
+        val oldFile = resolveSafeFile(clean)
+            ?: return Result.failure(IllegalArgumentException("目标路径不合法"))
+        if (!oldFile.exists()) return Result.failure(IllegalStateException("文件或文件夹不存在"))
+
+        val trimmed = newName.trim()
+        if (!isValidFileName(trimmed)) {
+            return Result.failure(IllegalArgumentException("名称不合法，不能包含 / \\ : 等符号"))
+        }
+
+        val isDir = oldFile.isDirectory
+        val finalName = if (isDir) {
+            trimmed
+        } else {
+            val ext = oldFile.extension
+            if (ext.isEmpty() || trimmed.lowercase().endsWith(".${ext.lowercase()}")) {
+                trimmed
+            } else {
+                "$trimmed.$ext"
+            }
+        }
+
+        val parentDir = oldFile.parentFile ?: libraryRoot
+        val newFile = File(parentDir, finalName)
+        if (newFile.path != oldFile.path && newFile.exists()) {
+            return Result.failure(IllegalStateException("同名文件或文件夹已存在"))
+        }
+        if (!oldFile.renameTo(newFile)) {
+            return Result.failure(IllegalStateException("重命名失败"))
+        }
+
+        val parentRel = clean.substringBeforeLast('/', "")
+        val newRelativePath = if (parentRel.isEmpty()) finalName else "$parentRel/$finalName"
+        durationCache.remove(clean)?.let { durationCache[newRelativePath] = it }
+        _cachedDurations.value = durationCache.toMap()
+
+        progressStore.handleRename(clean, newRelativePath, isDir)
+        notifyChanged()
+        return Result.success(newRelativePath)
+    }
+
+    suspend fun importAudioUris(uris: List<Uri>, folderRelativePath: String): ImportSummary =
+        withContext(Dispatchers.IO) {
+            val destFolder = resolveSafeFile(folderRelativePath)
+                ?: return@withContext ImportSummary(0, listOf("目标文件夹不合法"))
+            if (!destFolder.exists()) destFolder.mkdirs()
+
+            var imported = 0
+            val errors = mutableListOf<String>()
+
+            for (uri in uris) {
+                val rawName = queryDisplayName(uri) ?: "audio_${System.currentTimeMillis()}"
+                val mime = context.contentResolver.getType(uri)
+                val ext = rawName.substringAfterLast('.', "").lowercase()
+                val resolvedName = if (AudioFormats.isSupportedExtension(ext)) {
+                    rawName
+                } else {
+                    val mappedExt = AudioFormats.extensionForMimeType(mime)
+                    if (mappedExt != null) "$rawName.$mappedExt" else {
+                        errors.add("跳过不支持的格式：$rawName")
+                        continue
+                    }
+                }
+
+                val destFile = uniqueDestinationFile(destFolder, sanitizeFileName(resolvedName))
+                try {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        copyStreamToFile(input, destFile)
+                        imported++
+                    } ?: errors.add("无法读取：$rawName")
+                } catch (e: Exception) {
+                    destFile.delete()
+                    errors.add("$rawName: ${e.message ?: "写入失败"}")
+                }
+            }
+
+            if (imported > 0) notifyChanged()
+            ImportSummary(imported, errors)
+        }
+
+    suspend fun importFolderTree(treeUri: Uri, parentRelativePath: String): ImportSummary =
+        withContext(Dispatchers.IO) {
+            val destParent = resolveSafeFile(parentRelativePath)
+                ?: return@withContext ImportSummary(0, listOf("目标目录不合法"))
+            if (!destParent.exists()) destParent.mkdirs()
+
+            val rootDoc = DocumentFile.fromTreeUri(context, treeUri)
+                ?: return@withContext ImportSummary(0, listOf("无法打开所选文件夹"))
+
+            val baseName = sanitizeFileName(rootDoc.name ?: "导入文件夹")
+            val destRoot = uniqueDirectoryFile(destParent, baseName)
+            if (!destRoot.mkdirs() && !destRoot.exists()) {
+                return@withContext ImportSummary(0, listOf("创建目录失败：$baseName"))
+            }
+
+            var imported = 0
+            val errors = mutableListOf<String>()
+
+            fun walk(doc: DocumentFile, targetDir: File) {
+                for (child in doc.listFiles()) {
+                    val childName = child.name ?: continue
+                    if (childName.startsWith(".")) continue
+                    if (child.isDirectory) {
+                        val subDir = File(targetDir, sanitizeFileName(childName))
+                        if (!subDir.exists()) subDir.mkdirs()
+                        walk(child, subDir)
+                    } else if (child.isFile) {
+                        val ext = childName.substringAfterLast('.', "").lowercase()
+                        val resolvedName = if (AudioFormats.isSupportedExtension(ext)) {
+                            childName
+                        } else {
+                            val mapped = AudioFormats.extensionForMimeType(child.type)
+                            if (mapped != null) "$childName.$mapped" else continue
+                        }
+                        val destFile = uniqueDestinationFile(targetDir, sanitizeFileName(resolvedName))
+                        try {
+                            context.contentResolver.openInputStream(child.uri)?.use { input ->
+                                copyStreamToFile(input, destFile)
+                                imported++
+                            } ?: errors.add("无法读取：$childName")
+                        } catch (e: Exception) {
+                            destFile.delete()
+                            errors.add("$childName: ${e.message ?: "导入失败"}")
+                        }
+                    }
+                }
+            }
+
+            walk(rootDoc, destRoot)
+            if (imported > 0) notifyChanged()
+            ImportSummary(imported, errors)
+        }
+
+    fun ensureDurationsLoaded(tracks: List<AudioTrack>) {
+        for (track in tracks) {
+            val relPath = track.relativePath
+            if (durationCache.containsKey(relPath)) continue
+            if (!loadingDurations.add(relPath)) continue
+            val file = resolveSafeFile(relPath) ?: continue
+            ioScope.launch {
+                val durMs = extractDurationMs(file)
+                loadingDurations.remove(relPath)
+                if (durMs != null && durMs > 0L) {
+                    durationCache[relPath] = durMs
+                    _cachedDurations.value = durationCache.toMap()
+                }
+            }
+        }
+    }
+
+    fun uniqueDestinationFile(directory: File, preferredName: String): File {
+        val candidate = File(directory, preferredName)
+        if (!candidate.exists()) return candidate
+        val stem = preferredName.substringBeforeLast('.', preferredName)
+        val ext = preferredName.substringAfterLast('.', "")
+        var idx = 1
+        while (true) {
+            val nextName = if (ext.isEmpty()) "$stem ($idx)" else "$stem ($idx).$ext"
+            val next = File(directory, nextName)
+            if (!next.exists()) return next
+            idx++
+        }
+    }
+
+    private fun uniqueDirectoryFile(parent: File, preferredName: String): File {
+        val candidate = File(parent, preferredName)
+        if (!candidate.exists()) return candidate
+        var idx = 1
+        while (true) {
+            val next = File(parent, "$preferredName ($idx)")
+            if (!next.exists()) return next
+            idx++
+        }
+    }
+
+    private fun extractDurationMs(file: File): Long? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            raw?.toLongOrNull()?.takeIf { it > 0L }
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun copyStreamToFile(input: InputStream, destFile: File) {
+        val tmp = File(destFile.parentFile, ".${destFile.name}.tmp")
+        tmp.outputStream().use { out ->
+            val buf = ByteArray(65536)
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                out.write(buf, 0, read)
+            }
+            out.flush()
+        }
+        if (!tmp.renameTo(destFile)) {
+            tmp.copyTo(destFile, overwrite = true)
+            tmp.delete()
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        if (uri.scheme == "file") {
+            return uri.lastPathSegment
+        }
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) return cursor.getString(idx)
+            }
+        }
+        return uri.lastPathSegment
+    }
+
+    private fun countRecursively(dir: File): Pair<Int, Int> {
+        val children = dir.listFiles() ?: return 0 to 0
+        var tracks = 0
+        var folders = 0
+        for (child in children) {
+            if (child.name.startsWith(".")) continue
+            if (child.isDirectory) {
+                folders++
+                val (subTracks, _) = countRecursively(child)
+                tracks += subTracks
+            } else if (AudioFormats.isSupportedExtension(child.extension)) {
+                tracks++
+            }
+        }
+        return tracks to folders
+    }
+
+    private fun computeResumeIndexForFolder(dir: File, folderRelPath: String): Int? {
+        val lastTrackRel = progressStore.lastTrackPathInFolder(folderRelPath) ?: return null
+        val files = dir.listFiles()
+            ?.filter { !it.name.startsWith(".") && it.isFile && AudioFormats.isSupportedExtension(it.extension) }
+            ?.sortedWith { a, b -> NaturalOrderComparator.compare(a.name, b.name) }
+            ?: return null
+        val lastFileName = lastTrackRel.substringAfterLast('/')
+        val idx = files.indexOfFirst { it.name == lastFileName }
+        return if (idx >= 0) idx + 1 else null
+    }
+
+    private fun isValidFileName(name: String): Boolean {
+        if (name.isEmpty() || name == "." || name == "..") return false
+        return !name.contains('/') && !name.contains('\\') && !name.contains(':')
+    }
+
+    private fun sanitizeFileName(name: String): String {
+        val cleaned = name.replace('/', '_').replace('\\', '_').replace(':', '_').trim()
+        return cleaned.ifEmpty { "audio_${System.currentTimeMillis()}" }
+    }
+}

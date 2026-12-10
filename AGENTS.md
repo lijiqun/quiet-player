@@ -27,3 +27,11 @@
 - `Sources/Views/`：SwiftUI 界面组件
 - `Sources/Assets.xcassets/`：图标与强调色资源
 - `Sources/Info.plist`：后台音频、文件共享与局域网权限声明
+- `android/`：Android 原生端工程（Kotlin + Jetpack Compose + Material 3 + AndroidX Media3 ExoPlayer，支持手机单栏与平板横屏双栏）
+- `.github/workflows/build-android-apk.yml`：GitHub Actions 自动构建 Android Release `.apk`
+
+## Android 子工程约定
+- **兼容性基线**：`minSdk = 26`、`compileSdk = 35`、`targetSdk = 35`（兼顾 HarmonyOS 3.0 API 29、vivo Pad 与 Android 16 手机）。
+- **暖纸书卷极简风 Design Tokens**：主背景 `#F7F3EB`、象牙白表面 `#FFFDF9`、次级底色 `#EFE9DC`、描边 `#E5DDD0`、主文字 `#1E2430`、次文字 `#687082`、深墨蓝 `#26467A`、琥珀暖金 `#C68B3C`、青苔绿 `#3E8E6E`（定义于 `android/app/src/main/res/values/colors.xml` 与 `Theme.kt`）。
+- **后台锁屏播放**：通过 `PlaybackService : MediaSessionService` 托管前台媒体服务，切集保留倍速、支持按集数自动停止与按分钟淡出停止。
+- **固定自签名**：Release 签名由 GitHub Repository Secrets 注入（本地备份于 `build/keystore/quietplayer-release.jks`，不入 Git），保证升级可直接覆盖安装。

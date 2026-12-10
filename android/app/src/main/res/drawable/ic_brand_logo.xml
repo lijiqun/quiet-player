@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="40dp"
+    android:height="40dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Rounded square deep ink blue background (#1E2B4D) -->
+    <path
+        android:pathData="M24,0 L84,0 A24,24 0 0,1 108,24 L108,84 A24,24 0 0,1 84,108 L24,108 A24,24 0 0,1 0,84 L0,24 A24,24 0 0,1 24,0 Z"
+        android:fillColor="#1E2B4D" />
+
+    <!-- Arched window frame (#F7F3EB) -->
+    <path
+        android:pathData="M28,84 L28,48 A26,26 0 0,1 80,48 L80,84 Z"
+        android:strokeColor="#F7F3EB"
+        android:strokeWidth="4.6"
+        android:strokeLineJoin="miter"
+        android:fillColor="#00000000" />
+
+    <!-- Warm amber gold crescent moon (#E6C48A) -->
+    <path
+        android:pathData="M53.0,33.0 A11.2,11.2 0 1,0 64.2,48.2 A8.6,8.6 0 1,1 53.0,33.0 Z"
+        android:fillColor="#E6C48A" />
+
+    <!-- 7 symmetrical soundwave bars (#E6C48A) -->
+    <path
+        android:pathData="M37.5,65.5 L37.5,68.0 M43.0,62.2 L43.0,71.3 M48.5,58.5 L48.5,75.0 M54.0,63.2 L54.0,70.3 M59.5,60.2 L59.5,73.3 M65.0,62.8 L65.0,70.7 M70.5,65.5 L70.5,68.0"
+        android:strokeColor="#E6C48A"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round" />
+</vector>

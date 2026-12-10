@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 静听 QuietPlayer · Editorial Warm Parchment Minimalism Design Tokens -->
+    <color name="qp_bg_parchment">#F7F3EB</color>
+    <color name="qp_surface_ivory">#FFFDF9</color>
+    <color name="qp_container_linen">#EFE9DC</color>
+    <color name="qp_divider_stroke">#E5DDD0</color>
+    <color name="qp_progress_track">#DFD6C7</color>
+
+    <color name="qp_text_primary">#1E2430</color>
+    <color name="qp_text_secondary">#687082</color>
+
+    <color name="qp_accent_ink_blue">#26467A</color>
+    <color name="qp_accent_ink_blue_dark">#1E2B4D</color>
+    <color name="qp_accent_ink_blue_tint">#E4ECF8</color>
+
+    <color name="qp_accent_amber_gold">#C68B3C</color>
+    <color name="qp_accent_amber_gold_light">#E6C48A</color>
+
+    <color name="qp_status_moss_green">#3E8E6E</color>
+    <color name="qp_status_cancel_red">#C24D4D</color>
+</resources>
