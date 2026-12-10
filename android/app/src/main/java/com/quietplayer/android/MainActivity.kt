@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -559,7 +561,15 @@ private fun QuietPlayerRoot(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 80.dp)
-        )
+        ) { data ->
+            Snackbar(
+                snackbarData = data,
+                containerColor = QpColors.AccentInkBlueDark,
+                contentColor = QpColors.SurfaceIvory,
+                actionColor = QpColors.AccentAmberGoldLight,
+                shape = RoundedCornerShape(14.dp)
+            )
+        }
     }
 
     if (showSleepSheet) {

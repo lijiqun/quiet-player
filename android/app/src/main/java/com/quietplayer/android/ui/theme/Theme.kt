@@ -46,7 +46,10 @@ private val QpLightColorScheme = lightColorScheme(
     surfaceVariant = QpColors.ContainerLinen,
     onSurfaceVariant = QpColors.TextSecondary,
     outline = QpColors.DividerStroke,
-    error = QpColors.StatusCancelRed
+    error = QpColors.StatusCancelRed,
+    inverseSurface = QpColors.AccentInkBlueDark,
+    inverseOnSurface = QpColors.SurfaceIvory,
+    inversePrimary = QpColors.AccentAmberGoldLight
 )
 
 private val QpTypography = Typography(
@@ -54,36 +57,31 @@ private val QpTypography = Typography(
         fontFamily = FontFamily.Serif,
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
-        lineHeight = 32.sp,
-        color = QpColors.TextPrimary
+        lineHeight = 32.sp
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.Serif,
         fontWeight = FontWeight.Bold,
         fontSize = 21.sp,
-        lineHeight = 28.sp,
-        color = QpColors.TextPrimary
+        lineHeight = 28.sp
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
-        lineHeight = 22.sp,
-        color = QpColors.TextPrimary
+        lineHeight = 22.sp
     ),
     bodyMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
-        lineHeight = 20.sp,
-        color = QpColors.TextPrimary
+        lineHeight = 20.sp
     ),
     bodySmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 16.sp,
-        color = QpColors.TextSecondary
+        lineHeight = 16.sp
     )
 )
 

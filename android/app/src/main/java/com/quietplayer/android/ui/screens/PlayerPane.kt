@@ -530,49 +530,49 @@ private fun ActionIconCard(
 @Composable
 private fun SkipSecondsIcon(isForward: Boolean, label: String) {
     Box(
-        modifier = Modifier.size(34.dp),
+        modifier = Modifier.size(36.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-            val pad = 4.dp.toPx()
-            val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
+            val s = size.minDimension / 36f
+            val stroke = Stroke(width = 2.2f * s, cap = StrokeCap.Round)
+            val topLeft = Offset(6.5f * s, 7.5f * s)
+            val arcSize = Size(23.0f * s, 23.0f * s)
+
             if (isForward) {
                 drawArc(
                     color = QpColors.AccentInkBlue,
-                    startAngle = -60f,
-                    sweepAngle = 290f,
+                    startAngle = 0f,
+                    sweepAngle = 270f,
                     useCenter = false,
-                    topLeft = Offset(pad, pad),
+                    topLeft = topLeft,
                     size = arcSize,
                     style = stroke
                 )
-                val tipX = size.width * 0.72f
-                val tipY = pad + 2.dp.toPx()
                 val arrow = Path().apply {
-                    moveTo(tipX - 5.dp.toPx(), tipY - 3.dp.toPx())
-                    lineTo(tipX + 2.dp.toPx(), tipY)
-                    lineTo(tipX - 3.dp.toPx(), tipY + 5.dp.toPx())
+                    moveTo(22.8f * s, 7.5f * s)
+                    lineTo(17.0f * s, 4.0f * s)
+                    lineTo(17.0f * s, 11.0f * s)
+                    close()
                 }
-                drawPath(arrow, color = QpColors.AccentInkBlue, style = stroke)
+                drawPath(arrow, color = QpColors.AccentInkBlue)
             } else {
                 drawArc(
                     color = QpColors.AccentInkBlue,
-                    startAngle = 240f,
-                    sweepAngle = 290f,
+                    startAngle = 180f,
+                    sweepAngle = -270f,
                     useCenter = false,
-                    topLeft = Offset(pad, pad),
+                    topLeft = topLeft,
                     size = arcSize,
                     style = stroke
                 )
-                val tipX = size.width * 0.28f
-                val tipY = pad + 2.dp.toPx()
                 val arrow = Path().apply {
-                    moveTo(tipX + 5.dp.toPx(), tipY - 3.dp.toPx())
-                    lineTo(tipX - 2.dp.toPx(), tipY)
-                    lineTo(tipX + 3.dp.toPx(), tipY + 5.dp.toPx())
+                    moveTo(13.2f * s, 7.5f * s)
+                    lineTo(19.0f * s, 4.0f * s)
+                    lineTo(19.0f * s, 11.0f * s)
+                    close()
                 }
-                drawPath(arrow, color = QpColors.AccentInkBlue, style = stroke)
+                drawPath(arrow, color = QpColors.AccentInkBlue)
             }
         }
         Text(
@@ -580,7 +580,7 @@ private fun SkipSecondsIcon(isForward: Boolean, label: String) {
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             color = QpColors.AccentInkBlue,
-            modifier = Modifier.padding(top = 2.dp)
+            modifier = Modifier.padding(top = 1.5.dp)
         )
     }
 }
