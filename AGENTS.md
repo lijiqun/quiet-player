@@ -53,3 +53,8 @@
 - **MINOR（次版本号，如 `1.0.0 → 1.1.0`）**：新增独立功能模块或多项核心体验升级。
 - **PATCH（修订号，如 `1.1.0 → 1.1.1`）**：Bug 修复、UI 细节微调、文案或性能优化。
 - **产物命名**：构建出的 APK 自动命名为 `QuietPlayer-v<versionName>.apk`。
+
+## 改动交付与发版工作流（本项目专属约定，优先级高于默认不自动推送约定）
+- **页面样式修改**：凡涉及 UI 视觉、排版、配色或页面布局改动，先生成可视化预览图（如高保真渲染截图，落盘于 `docs/` 中文命名，不入 Git）发给用户确认；用户确认后再正式发版。
+- **功能修改**：功能代码修改与静态校验完成后，自动按规范递增 `android/app/build.gradle.kts` 中的 `versionCode` 与 `versionName`，直接自动执行 `git commit`、`git push origin main`，通过 `gh run watch` 等待 GitHub Actions 构建完成，自动将产物下载到本地 `build/QuietPlayer-v<versionName>.apk` 并校验完整性（含 `APK Sig Block 42`），全部完成后再通知用户。
+- **混合改动（样式 + 功能）**：先出样式预览图待用户确认，确认后再自动执行递增版本号 → 提交推送 → 云端构建 → 下载校验 APK 的完整链路。
