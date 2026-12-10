@@ -84,6 +84,7 @@ class PlaybackEngine(
     private var handledEndForTrackPath: String? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
+    var onAutoSyncTrigger: ((force: Boolean) -> Unit)? = null
 
     init {
         exoPlayer.playbackParameters = PlaybackParameters(progressStore.state.value.playbackRate)
@@ -274,10 +275,13 @@ class PlaybackEngine(
         )
     }
 
-    fun pause() {
+    fun pause(triggerSync: Boolean = true) {
         exoPlayer.pause()
         _uiState.value = _uiState.value.copy(isPlaying = false)
         saveProgressNow(immediate = true)
+        if (triggerSync && _uiState.value.currentTrack != null) {
+            onAutoSyncTrigger?.invoke(false)
+        }
     }
 
     fun seekTo(positionMs: Long) {
@@ -521,7 +525,7 @@ class PlaybackEngine(
                             isCompleted = false,
                             immediate = true
                         )
-                        prepareQueueAndLoad(nextTrack, state.queue, shouldAutoPlay = false)
+                        prepareQueueAndLoad(nextTrack, state.queue, shouldAutoPlay = false, savePrevious = false)
                     } else {
                         exoPlayer.pause()
                         _uiState.value = _uiState.value.copy(
@@ -534,6 +538,7 @@ class PlaybackEngine(
                         isSleepLocked = true,
                         statusBanner = "已播完设定集数并定位到下一集，请使用系统解锁继续播放"
                     )
+                    onAutoSyncTrigger?.invoke(true)
                 } else {
                     val nextRemaining = mode.remaining - 1
                     _uiState.value = _uiState.value.copy(
@@ -541,7 +546,8 @@ class PlaybackEngine(
                     )
                     if (state.canPlayNext) {
                         val nextTrack = state.queue[state.currentIndex + 1]
-                        prepareQueueAndLoad(nextTrack, state.queue, shouldAutoPlay = true)
+                        prepareQueueAndLoad(nextTrack, state.queue, shouldAutoPlay = true, savePrevious = false)
+                        onAutoSyncTrigger?.invoke(false)
                     } else {
                         exoPlayer.pause()
                         progressStore.setSleepLocked(true)
@@ -552,6 +558,7 @@ class PlaybackEngine(
                             isSleepLocked = true,
                             statusBanner = "已播完最后一集并停止，请使用系统解锁继续播放"
                         )
+                        onAutoSyncTrigger?.invoke(true)
                     }
                 }
             }
@@ -559,7 +566,8 @@ class PlaybackEngine(
             SleepTimerMode.Off, is SleepTimerMode.AfterMinutes -> {
                 if (state.canPlayNext) {
                     val nextTrack = state.queue[state.currentIndex + 1]
-                    prepareQueueAndLoad(nextTrack, state.queue, shouldAutoPlay = true)
+                    prepareQueueAndLoad(nextTrack, state.queue, shouldAutoPlay = true, savePrevious = false)
+                    onAutoSyncTrigger?.invoke(false)
                 } else {
                     exoPlayer.pause()
                     if (mode is SleepTimerMode.AfterMinutes) {
@@ -569,6 +577,7 @@ class PlaybackEngine(
                         isPlaying = false,
                         currentPositionMs = finalDuration
                     )
+                    onAutoSyncTrigger?.invoke(false)
                 }
             }
         }
@@ -618,7 +627,7 @@ class PlaybackEngine(
             while (isActive) {
                 val remainingMs = endTimeMillis - System.currentTimeMillis()
                 if (remainingMs <= 0L) {
-                    pause()
+                    pause(triggerSync = false)
                     exoPlayer.volume = 1.0f
                     progressStore.setSleepLocked(true)
                     _uiState.value = _uiState.value.copy(
@@ -627,6 +636,7 @@ class PlaybackEngine(
                         isSleepLocked = true,
                         statusBanner = "睡眠定时结束已自动停止，请使用系统解锁继续播放"
                     )
+                    onAutoSyncTrigger?.invoke(true)
                     break
                 }
                 val remSec = ceil(remainingMs / 1000.0).toInt().coerceAtLeast(0)
@@ -644,6 +654,34 @@ class PlaybackEngine(
     private fun stopMinuteSleepTimer() {
         minuteSleepJob?.cancel()
         minuteSleepJob = null
+    }
+
+    fun shutdownForExit() {
+        stopMinuteSleepTimer()
+        stopPositionPolling()
+        if (_uiState.value.currentTrack != null) {
+            saveProgressNow(immediate = true)
+        }
+        try {
+            exoPlayer.pause()
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
+        } catch (_: Exception) {
+        }
+        controllerFuture?.let { future ->
+            try {
+                MediaController.releaseFuture(future)
+            } catch (_: Exception) {
+            }
+        }
+        controllerFuture = null
+        mediaController = null
+        try {
+            context.stopService(Intent(context, PlaybackService::class.java))
+        } catch (_: Exception) {
+        }
+        serviceStarted = false
+        _uiState.value = _uiState.value.copy(isPlaying = false)
     }
 
     private fun ensureServiceStarted() {

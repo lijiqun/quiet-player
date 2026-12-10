@@ -31,6 +31,12 @@ class QuietPlayerApplication : Application() {
         wifiTransferServer = WiFiTransferServer(this, libraryRepository)
         gitHubSyncManager = GitHubSyncManager(this, listeningLogStore, progressStore, libraryRepository)
         listeningLogStore.setDeviceNameProvider { gitHubSyncManager.currentDeviceName() }
+        playbackEngine.onAutoSyncTrigger = { force ->
+            gitHubSyncManager.triggerAutoSync(force = force) {
+                playbackEngine.syncFromUpdatedProgress()
+                libraryRepository.notifyChanged()
+            }
+        }
         playbackEngine.restoreLastPlayedIfAvailable()
     }
 }

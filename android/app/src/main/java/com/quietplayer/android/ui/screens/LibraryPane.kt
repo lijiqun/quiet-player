@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.outlined.AudioFile
@@ -132,6 +133,7 @@ fun LibraryPane(
     onOpenListeningLog: () -> Unit,
     onOpenGitHubSync: () -> Unit = {},
     onOpenSortSheet: () -> Unit,
+    onExitApp: () -> Unit = {},
     onCreateFolder: (String) -> Unit,
     onImportAudioFiles: () -> Unit,
     onImportFolderTree: () -> Unit,
@@ -511,12 +513,32 @@ fun LibraryPane(
                                 onOpenGitHubSync()
                             }
                         )
+                        HorizontalDivider(
+                            color = QpColors.DividerStroke,
+                            thickness = 0.8.dp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "同步并退出",
+                                    color = QpColors.StatusCancelRed,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ExitToApp,
+                                    contentDescription = null,
+                                    tint = QpColors.StatusCancelRed
+                                )
+                            },
+                            onClick = {
+                                showAddMenu = false
+                                onExitApp()
+                            }
+                        )
                         if (appVersionName.isNotBlank()) {
-                            HorizontalDivider(
-                                color = QpColors.DividerStroke,
-                                thickness = 0.8.dp,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                            )
                             DropdownMenuItem(
                                 text = {
                                     Text(

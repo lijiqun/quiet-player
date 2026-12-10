@@ -17,16 +17,19 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -67,6 +70,7 @@ class MainActivity : FragmentActivity() {
         get() = application as QuietPlayerApplication
 
     private var pendingCredentialCallback: ((Boolean) -> Unit)? = null
+    private var isExitingApp = false
 
     private val confirmCredentialLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -96,7 +100,9 @@ class MainActivity : FragmentActivity() {
                     app = app,
                     onRequestSystemUnlock = { reason, onSuccess, onDenied ->
                         authenticateWithSystemLock(reason, onSuccess, onDenied)
-                    }
+                    },
+                    onMarkExiting = { isExitingApp = true },
+                    onTerminateActivity = { finishAndRemoveTask() }
                 )
             }
         }
@@ -105,10 +111,17 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         app.playbackEngine.connectMediaSessionController()
+        if (!isExitingApp) {
+            app.gitHubSyncManager.triggerAutoSync(force = false) {
+                app.playbackEngine.syncFromUpdatedProgress()
+                app.libraryRepository.notifyChanged()
+            }
+        }
     }
 
     override fun onPause() {
         super.onPause()
+        if (isExitingApp) return
         app.playbackEngine.saveProgressNow(immediate = true)
         app.progressStore.flush()
         app.listeningLogStore.flush()
@@ -116,10 +129,11 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (isExitingApp) return
         app.playbackEngine.saveProgressNow(immediate = true)
         app.progressStore.flush()
         app.listeningLogStore.flush()
-        app.gitHubSyncManager.triggerAutoSync {
+        app.gitHubSyncManager.triggerAutoSync(force = false) {
             app.playbackEngine.syncFromUpdatedProgress()
             app.libraryRepository.notifyChanged()
         }
@@ -206,7 +220,9 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun QuietPlayerRoot(
     app: QuietPlayerApplication,
-    onRequestSystemUnlock: (reason: String, onSuccess: () -> Unit, onDenied: (String?) -> Unit) -> Unit
+    onRequestSystemUnlock: (reason: String, onSuccess: () -> Unit, onDenied: (String?) -> Unit) -> Unit,
+    onMarkExiting: () -> Unit,
+    onTerminateActivity: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -237,6 +253,27 @@ private fun QuietPlayerRoot(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSortSheet by remember { mutableStateOf(false) }
     var alertMessage by remember { mutableStateOf<String?>(null) }
+    var showExitSyncDialog by remember { mutableStateOf(false) }
+
+    fun performExitApp() {
+        onMarkExiting()
+        app.playbackEngine.shutdownForExit()
+        app.wifiTransferServer.stop()
+        app.progressStore.flush()
+        app.listeningLogStore.flush()
+        if (!syncUiState.config.isConfigured) {
+            onTerminateActivity()
+            return
+        }
+        showExitSyncDialog = true
+        scope.launch {
+            app.gitHubSyncManager.syncForExit(timeoutMs = 8_000L)
+            if (showExitSyncDialog) {
+                showExitSyncDialog = false
+                onTerminateActivity()
+            }
+        }
+    }
 
     val currentSortOption = remember(currentFolderPath, progressState) {
         progressState.folderSortOptions[currentFolderPath] ?: FolderSortOption()
@@ -279,10 +316,6 @@ private fun QuietPlayerRoot(
             if (!granted) {
                 notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-        }
-        app.gitHubSyncManager.triggerAutoSync {
-            app.playbackEngine.syncFromUpdatedProgress()
-            app.libraryRepository.notifyChanged()
         }
     }
 
@@ -484,6 +517,7 @@ private fun QuietPlayerRoot(
                             onOpenListeningLog = { showListeningLog = true },
                             onOpenGitHubSync = { showGitHubSync = true },
                             onOpenSortSheet = { showSortSheet = true },
+                            onExitApp = { performExitApp() },
                             onCreateFolder = { name ->
                                 val res = app.libraryRepository.createFolder(name, currentFolderPath)
                                 res.exceptionOrNull()?.let { alertMessage = it.message }
@@ -616,6 +650,7 @@ private fun QuietPlayerRoot(
                                 onOpenListeningLog = { showListeningLog = true },
                                 onOpenGitHubSync = { showGitHubSync = true },
                                 onOpenSortSheet = { showSortSheet = true },
+                                onExitApp = { performExitApp() },
                                 onCreateFolder = { name ->
                                     val res = app.libraryRepository.createFolder(name, currentFolderPath)
                                     res.exceptionOrNull()?.let { alertMessage = it.message }
@@ -736,6 +771,38 @@ private fun QuietPlayerRoot(
             confirmButton = {
                 TextButton(onClick = { alertMessage = null }) {
                     Text("好", color = QpColors.AccentInkBlue)
+                }
+            }
+        )
+    }
+
+    if (showExitSyncDialog) {
+        AlertDialog(
+            onDismissRequest = {},
+            containerColor = QpColors.SurfaceIvory,
+            title = { Text("正在同步并退出") },
+            text = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.4.dp,
+                        color = QpColors.AccentInkBlue
+                    )
+                    Text("正在把最新日志和进度上传到 GitHub（最多等待 8 秒）…")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showExitSyncDialog = false
+                        app.gitHubSyncManager.abortActiveSyncForExit()
+                        onTerminateActivity()
+                    }
+                ) {
+                    Text("跳过并直接退出", color = QpColors.TextSecondary)
                 }
             }
         )

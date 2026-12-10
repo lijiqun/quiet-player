@@ -12,12 +12,15 @@ import com.quietplayer.android.model.ListeningLogEntry
 import com.quietplayer.android.model.TrackProgress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -25,6 +28,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 class GitHubSyncManager(
     context: Context,
@@ -35,6 +40,10 @@ class GitHubSyncManager(
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncInFlight = AtomicBoolean(false)
+    private val activeSyncIsAuto = AtomicBoolean(false)
+    private val lastAutoAttemptMillis = AtomicLong(0L)
+    private val activeConnection = AtomicReference<HttpURLConnection?>(null)
+    private val activeAutoJob = AtomicReference<Job?>(null)
 
     private val _uiState = MutableStateFlow(loadInitialUiState())
     val uiState: StateFlow<GitHubSyncUiState> = _uiState.asStateFlow()
@@ -118,7 +127,14 @@ class GitHubSyncManager(
         _uiState.value = _uiState.value.copy(isSyncing = true, lastError = null)
         val result = try {
             val url = "https://api.github.com/repos/${encodeSegment(cfg.owner)}/${encodeSegment(cfg.repo)}"
-            val resp = executeHttp(method = "GET", urlString = url, token = cfg.token, body = null)
+            val resp = executeHttp(
+                method = "GET",
+                urlString = url,
+                token = cfg.token,
+                body = null,
+                connectTimeoutMs = MANUAL_CONNECT_TIMEOUT_MS,
+                readTimeoutMs = MANUAL_READ_TIMEOUT_MS
+            )
             when (resp.code) {
                 200 -> {
                     val obj = JSONObject(resp.body)
@@ -159,30 +175,54 @@ class GitHubSyncManager(
         result
     }
 
-    fun triggerAutoSync(onProgressMerged: (() -> Unit)? = null) {
+    fun triggerAutoSync(force: Boolean = false, onProgressMerged: (() -> Unit)? = null) {
         val state = _uiState.value
         val cfg = state.config
         if (!cfg.isConfigured || !cfg.autoSyncEnabled) return
         val now = System.currentTimeMillis()
-        if (now - state.lastSyncAtMillis < AUTO_SYNC_MIN_INTERVAL_MS) return
-        ioScope.launch {
-            syncNow(manual = false, onProgressMerged = onProgressMerged)
+        if (!force && now - lastAutoAttemptMillis.get() < AUTO_SYNC_MIN_INTERVAL_MS) return
+        if (syncInFlight.get()) return
+        lastAutoAttemptMillis.set(now)
+        val job = ioScope.launch {
+            syncNow(
+                manual = false,
+                connectTimeoutMs = AUTO_CONNECT_TIMEOUT_MS,
+                readTimeoutMs = AUTO_READ_TIMEOUT_MS,
+                onProgressMerged = onProgressMerged
+            )
         }
+        activeAutoJob.set(job)
     }
 
     suspend fun syncNow(
         manual: Boolean = true,
+        connectTimeoutMs: Int = if (manual) MANUAL_CONNECT_TIMEOUT_MS else AUTO_CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = if (manual) MANUAL_READ_TIMEOUT_MS else AUTO_READ_TIMEOUT_MS,
         onProgressMerged: (() -> Unit)? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         val cfg = _uiState.value.config
         if (!cfg.isConfigured) {
             return@withContext Result.failure(IllegalStateException("请先配置 GitHub 仓库与 Token"))
         }
+
+        if (manual && syncInFlight.get() && activeSyncIsAuto.get()) {
+            activeAutoJob.getAndSet(null)?.cancel()
+            activeConnection.getAndSet(null)?.disconnect()
+            var waited = 0
+            while (syncInFlight.get() && waited < 500) {
+                delay(50L)
+                waited += 50
+            }
+        }
+
         if (!syncInFlight.compareAndSet(false, true)) {
             return@withContext Result.failure(IllegalStateException("正在同步中，请稍候"))
         }
 
-        _uiState.value = _uiState.value.copy(isSyncing = true, lastError = null)
+        activeSyncIsAuto.set(!manual)
+        if (manual) {
+            _uiState.value = _uiState.value.copy(isSyncing = true, lastError = null)
+        }
         try {
             progressStore.flush()
             listeningLogStore.flush()
@@ -191,7 +231,7 @@ class GitHubSyncManager(
             var attempts = 0
             while (attempts < 2) {
                 attempts++
-                val attemptResult = runSingleSyncPass(cfg, onProgressMerged)
+                val attemptResult = runSingleSyncPass(cfg, connectTimeoutMs, readTimeoutMs, onProgressMerged)
                 if (attemptResult.isSuccess) {
                     lastResult = attemptResult
                     break
@@ -216,31 +256,68 @@ class GitHubSyncManager(
                     )
                 },
                 onFailure = { err ->
-                    val errText = err.message ?: "同步失败"
-                    _uiState.value = _uiState.value.copy(
-                        isSyncing = false,
-                        lastError = errText
-                    )
-                    if (!manual) {
-                        // Preserve concise message without interrupting playback UI
+                    if (manual) {
+                        val errText = err.message ?: "同步失败"
+                        _uiState.value = _uiState.value.copy(
+                            isSyncing = false,
+                            lastError = errText
+                        )
                     }
+                    // Silent auto-sync failures never touch UI or interrupt playback
                 }
             )
             lastResult
         } finally {
+            activeSyncIsAuto.set(false)
+            if (!manual) {
+                activeAutoJob.set(null)
+            }
             syncInFlight.set(false)
         }
     }
 
+    suspend fun syncForExit(timeoutMs: Long = 8_000L): Result<String> {
+        if (!_uiState.value.config.isConfigured) {
+            return Result.success("未配置同步")
+        }
+        val timedResult = withTimeoutOrNull(timeoutMs) {
+            syncNow(
+                manual = true,
+                connectTimeoutMs = EXIT_CONNECT_TIMEOUT_MS,
+                readTimeoutMs = EXIT_READ_TIMEOUT_MS
+            )
+        }
+        if (timedResult == null) {
+            abortActiveSyncForExit()
+            return Result.failure(IllegalStateException("同步超时，已安全跳过"))
+        }
+        return timedResult
+    }
+
+    fun abortActiveSyncForExit() {
+        activeAutoJob.getAndSet(null)?.cancel()
+        activeConnection.getAndSet(null)?.disconnect()
+        _uiState.value = _uiState.value.copy(isSyncing = false)
+    }
+
     private suspend fun runSingleSyncPass(
         cfg: GitHubSyncConfig,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
         onProgressMerged: (() -> Unit)?
     ): Result<String> {
         val contentsBaseUrl = buildContentsUrl(cfg.owner, cfg.repo, cfg.filePath)
         val getUrl = "$contentsBaseUrl?ref=${encodeSegment(cfg.branch)}"
 
         val getResp = try {
-            executeHttp(method = "GET", urlString = getUrl, token = cfg.token, body = null)
+            executeHttp(
+                method = "GET",
+                urlString = getUrl,
+                token = cfg.token,
+                body = null,
+                connectTimeoutMs = connectTimeoutMs,
+                readTimeoutMs = readTimeoutMs
+            )
         } catch (e: Exception) {
             return Result.failure(IllegalStateException(formatNetworkError(e)))
         }
@@ -260,7 +337,14 @@ class GitHubSyncManager(
                 } else {
                     val downloadUrl = json.optString("download_url", "")
                     if (downloadUrl.isNotEmpty()) {
-                        val dlResp = executeHttp(method = "GET", urlString = downloadUrl, token = cfg.token, body = null)
+                        val dlResp = executeHttp(
+                            method = "GET",
+                            urlString = downloadUrl,
+                            token = cfg.token,
+                            body = null,
+                            connectTimeoutMs = connectTimeoutMs,
+                            readTimeoutMs = readTimeoutMs
+                        )
                         if (dlResp.code == 200) {
                             rawJsonText = dlResp.body
                         }
@@ -359,7 +443,14 @@ class GitHubSyncManager(
         }
 
         val putResp = try {
-            executeHttp(method = "PUT", urlString = contentsBaseUrl, token = cfg.token, body = putBody.toString())
+            executeHttp(
+                method = "PUT",
+                urlString = contentsBaseUrl,
+                token = cfg.token,
+                body = putBody.toString(),
+                connectTimeoutMs = connectTimeoutMs,
+                readTimeoutMs = readTimeoutMs
+            )
         } catch (e: Exception) {
             return Result.failure(IllegalStateException(formatNetworkError(e)))
         }
@@ -506,12 +597,14 @@ class GitHubSyncManager(
         method: String,
         urlString: String,
         token: String,
-        body: String?
+        body: String?,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int
     ): HttpResult {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = method
-            connectTimeout = 15_000
-            readTimeout = 20_000
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
             setRequestProperty("User-Agent", "QuietPlayer-Android")
@@ -523,6 +616,7 @@ class GitHubSyncManager(
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
         }
+        activeConnection.set(conn)
         return try {
             if (body != null) {
                 conn.outputStream.use { out ->
@@ -534,6 +628,7 @@ class GitHubSyncManager(
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             HttpResult(code = code, body = text)
         } finally {
+            activeConnection.compareAndSet(conn, null)
             conn.disconnect()
         }
     }
@@ -613,7 +708,13 @@ class GitHubSyncManager(
         private const val KEY_AUTO_SYNC = "auto_sync"
         private const val KEY_LAST_SYNC_AT = "last_sync_at"
         private const val CONFIG_CODE_PREFIX = "QP_SYNC_V1:"
-        private const val AUTO_SYNC_MIN_INTERVAL_MS = 25_000L
+        private const val AUTO_SYNC_MIN_INTERVAL_MS = 10_000L
+        private const val AUTO_CONNECT_TIMEOUT_MS = 6_000
+        private const val AUTO_READ_TIMEOUT_MS = 8_000
+        private const val MANUAL_CONNECT_TIMEOUT_MS = 12_000
+        private const val MANUAL_READ_TIMEOUT_MS = 15_000
+        private const val EXIT_CONNECT_TIMEOUT_MS = 5_000
+        private const val EXIT_READ_TIMEOUT_MS = 6_000
         private const val MAX_SYNC_PROGRESS_ITEMS = 5000
 
         fun parseOwnerRepo(input: String): Pair<String, String>? {
