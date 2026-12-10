@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -86,7 +85,6 @@ fun PlayerPane(
     onOpenSpeedSheet: () -> Unit,
     onOpenSleepSheet: () -> Unit,
     onOpenQueueSheet: () -> Unit,
-    onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val track = playbackState.currentTrack
@@ -216,35 +214,6 @@ fun PlayerPane(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-
-            if (playbackState.statusBanner != null) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(QpColors.AccentInkBlueTint)
-                        .border(1.dp, QpColors.AccentInkBlue.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
-                        .clickable(onClick = onDismissBanner)
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CrescentMoonIcon(modifier = Modifier.size(14.dp), color = QpColors.AccentAmberGold)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = playbackState.statusBanner,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = QpColors.AccentInkBlue,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "知道了",
-                        fontSize = 12.sp,
-                        color = QpColors.TextSecondary
-                    )
-                }
             }
 
             Spacer(modifier = Modifier.weight(0.5f, fill = true))

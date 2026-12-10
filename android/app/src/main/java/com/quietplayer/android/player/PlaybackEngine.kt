@@ -68,7 +68,7 @@ class PlaybackEngine(
             playbackRate = progressStore.state.value.playbackRate,
             isSleepLocked = progressStore.state.value.isSleepLocked,
             statusBanner = if (progressStore.state.value.isSleepLocked) {
-                "上次已按睡眠定时停止，点击播放需系统解锁验证"
+                "上次已按睡眠定时停止，请使用系统解锁继续播放"
             } else {
                 null
             }
@@ -93,7 +93,7 @@ class PlaybackEngine(
                     exoPlayer.pause()
                     _uiState.value = _uiState.value.copy(
                         isPlaying = false,
-                        statusBanner = "睡眠定时已停止，请解锁后继续播放"
+                        statusBanner = _uiState.value.statusBanner ?: "上次已按睡眠定时停止，请使用系统解锁继续播放"
                     )
                     return
                 }
@@ -132,7 +132,7 @@ class PlaybackEngine(
     fun notifySleepLockedFromExternal() {
         _uiState.value = _uiState.value.copy(
             isPlaying = false,
-            statusBanner = "睡眠定时已停止，请打开静听完成系统解锁后继续播放"
+            statusBanner = _uiState.value.statusBanner ?: "睡眠定时已停止，请完成系统解锁后继续播放"
         )
     }
 
@@ -308,7 +308,7 @@ class PlaybackEngine(
         _uiState.value = _uiState.value.copy(
             sleepTimerMode = SleepTimerMode.AfterEpisodes(clamped),
             sleepRemainingSeconds = 0,
-            statusBanner = null
+            statusBanner = if (isSleepLocked()) _uiState.value.statusBanner else null
         )
     }
 
@@ -327,7 +327,7 @@ class PlaybackEngine(
         _uiState.value = _uiState.value.copy(
             sleepTimerMode = SleepTimerMode.AfterMinutes(endTime),
             sleepRemainingSeconds = clamped * 60,
-            statusBanner = null
+            statusBanner = if (isSleepLocked()) _uiState.value.statusBanner else null
         )
         startMinuteSleepTimer(endTime)
     }
@@ -339,10 +339,6 @@ class PlaybackEngine(
             sleepTimerMode = SleepTimerMode.Off,
             sleepRemainingSeconds = 0
         )
-    }
-
-    fun dismissBanner() {
-        _uiState.value = _uiState.value.copy(statusBanner = null)
     }
 
     fun refreshQueueAfterLibraryChange() {
@@ -499,7 +495,7 @@ class PlaybackEngine(
                     progressStore.setSleepLocked(true)
                     _uiState.value = _uiState.value.copy(
                         isSleepLocked = true,
-                        statusBanner = "已播完设定集数并定位到下一集，下次播放需系统解锁"
+                        statusBanner = "已播完设定集数并定位到下一集，请使用系统解锁继续播放"
                     )
                 } else {
                     val nextRemaining = mode.remaining - 1
@@ -517,7 +513,7 @@ class PlaybackEngine(
                             isPlaying = false,
                             currentPositionMs = finalDuration,
                             isSleepLocked = true,
-                            statusBanner = "已播完最后一集并停止，下次播放需系统解锁"
+                            statusBanner = "已播完最后一集并停止，请使用系统解锁继续播放"
                         )
                     }
                 }
@@ -592,7 +588,7 @@ class PlaybackEngine(
                         sleepTimerMode = SleepTimerMode.Off,
                         sleepRemainingSeconds = 0,
                         isSleepLocked = true,
-                        statusBanner = "睡眠定时结束已自动停止，下次播放需系统解锁"
+                        statusBanner = "睡眠定时结束已自动停止，请使用系统解锁继续播放"
                     )
                     break
                 }

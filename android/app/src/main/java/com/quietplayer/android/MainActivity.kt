@@ -93,8 +93,8 @@ class MainActivity : FragmentActivity() {
             QuietPlayerTheme {
                 QuietPlayerRoot(
                     app = app,
-                    onRequestSystemUnlock = { onSuccess, onDenied ->
-                        authenticateWithSystemLock(onSuccess, onDenied)
+                    onRequestSystemUnlock = { reason, onSuccess, onDenied ->
+                        authenticateWithSystemLock(reason, onSuccess, onDenied)
                     }
                 )
             }
@@ -121,6 +121,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun authenticateWithSystemLock(
+        reason: String,
         onSuccess: () -> Unit,
         onDenied: (String?) -> Unit
     ) {
@@ -166,7 +167,8 @@ class MainActivity : FragmentActivity() {
 
                 val promptInfo = BiometricPrompt.PromptInfo.Builder()
                     .setTitle("验证身份以继续播放")
-                    .setSubtitle("上次已按睡眠定时停止，请使用系统解锁确认")
+                    .setSubtitle("睡眠定时已锁定")
+                    .setDescription(reason)
                     .setAllowedAuthenticators(authenticators)
                     .build()
 
@@ -179,7 +181,7 @@ class MainActivity : FragmentActivity() {
         @Suppress("DEPRECATION")
         val intent: Intent? = keyguardManager.createConfirmDeviceCredentialIntent(
             "验证身份以继续播放",
-            "上次已按睡眠定时停止，请输入系统锁屏密码"
+            reason
         )
         if (intent == null) {
             onSuccess()
@@ -199,7 +201,7 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun QuietPlayerRoot(
     app: QuietPlayerApplication,
-    onRequestSystemUnlock: (onSuccess: () -> Unit, onDenied: (String?) -> Unit) -> Unit
+    onRequestSystemUnlock: (reason: String, onSuccess: () -> Unit, onDenied: (String?) -> Unit) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -238,7 +240,10 @@ private fun QuietPlayerRoot(
             action()
             return
         }
+        val unlockHint = playbackState.statusBanner?.takeIf { it.isNotBlank() }
+            ?: "上次已按睡眠定时停止，请使用系统解锁继续播放"
         onRequestSystemUnlock(
+            unlockHint,
             {
                 app.playbackEngine.unlockSleepLock()
                 action()
@@ -476,7 +481,6 @@ private fun QuietPlayerRoot(
                             onOpenSpeedSheet = { showSpeedSheet = true },
                             onOpenSleepSheet = { showSleepSheet = true },
                             onOpenQueueSheet = { showQueueSheet = true },
-                            onDismissBanner = { app.playbackEngine.dismissBanner() },
                             modifier = Modifier
                                 .weight(0.58f)
                                 .fillMaxHeight()
@@ -507,7 +511,6 @@ private fun QuietPlayerRoot(
                             onOpenSpeedSheet = { showSpeedSheet = true },
                             onOpenSleepSheet = { showSleepSheet = true },
                             onOpenQueueSheet = { showQueueSheet = true },
-                            onDismissBanner = { app.playbackEngine.dismissBanner() },
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
