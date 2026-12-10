@@ -1,16 +1,21 @@
 package com.quietplayer.android
 
 import android.Manifest
+import android.app.Activity
+import android.app.KeyguardManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quietplayer.android.model.AudioTrack
 import com.quietplayer.android.ui.screens.LibraryPane
@@ -50,9 +56,20 @@ import com.quietplayer.android.ui.theme.QpColors
 import com.quietplayer.android.ui.theme.QuietPlayerTheme
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val app: QuietPlayerApplication
         get() = application as QuietPlayerApplication
+
+    private var pendingCredentialCallback: ((Boolean) -> Unit)? = null
+
+    private val confirmCredentialLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val ok = result.resultCode == Activity.RESULT_OK
+        val cb = pendingCredentialCallback
+        pendingCredentialCallback = null
+        cb?.invoke(ok)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -69,9 +86,19 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             QuietPlayerTheme {
-                QuietPlayerRoot(app = app)
+                QuietPlayerRoot(
+                    app = app,
+                    onRequestSystemUnlock = { onSuccess, onDenied ->
+                        authenticateWithSystemLock(onSuccess, onDenied)
+                    }
+                )
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        app.playbackEngine.connectMediaSessionController()
     }
 
     override fun onPause() {
@@ -85,10 +112,88 @@ class MainActivity : ComponentActivity() {
         app.playbackEngine.saveProgressNow(immediate = true)
         app.progressStore.flush()
     }
+
+    private fun authenticateWithSystemLock(
+        onSuccess: () -> Unit,
+        onDenied: (String?) -> Unit
+    ) {
+        val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (keyguardManager == null || !keyguardManager.isDeviceSecure) {
+            onSuccess()
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val biometricManager = BiometricManager.from(this)
+            val weakAndCred = BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            val credOnly = BiometricManager.Authenticators.DEVICE_CREDENTIAL
+
+            val authenticators = when {
+                biometricManager.canAuthenticate(weakAndCred) == BiometricManager.BIOMETRIC_SUCCESS -> weakAndCred
+                biometricManager.canAuthenticate(credOnly) == BiometricManager.BIOMETRIC_SUCCESS -> credOnly
+                else -> 0
+            }
+
+            if (authenticators != 0) {
+                val prompt = BiometricPrompt(
+                    this,
+                    ContextCompat.getMainExecutor(this),
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                            onSuccess()
+                        }
+
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                            if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                                errorCode == BiometricPrompt.ERROR_CANCELED ||
+                                errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                            ) {
+                                onDenied("已取消系统解锁，暂不恢复播放")
+                            } else {
+                                onDenied(errString.toString())
+                            }
+                        }
+                    }
+                )
+
+                val promptInfo = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("验证身份以继续播放")
+                    .setSubtitle("上次已按睡眠定时停止，请使用系统解锁确认")
+                    .setAllowedAuthenticators(authenticators)
+                    .build()
+
+                prompt.authenticate(promptInfo)
+                return
+            }
+        }
+
+        // Legacy / API 29 fallback (e.g., HarmonyOS 3.0 API 29)
+        @Suppress("DEPRECATION")
+        val intent: Intent? = keyguardManager.createConfirmDeviceCredentialIntent(
+            "验证身份以继续播放",
+            "上次已按睡眠定时停止，请输入系统锁屏密码"
+        )
+        if (intent == null) {
+            onSuccess()
+            return
+        }
+        pendingCredentialCallback = { ok ->
+            if (ok) {
+                onSuccess()
+            } else {
+                onDenied("未通过系统解锁验证，暂不恢复播放")
+            }
+        }
+        confirmCredentialLauncher.launch(intent)
+    }
 }
 
 @Composable
-private fun QuietPlayerRoot(app: QuietPlayerApplication) {
+private fun QuietPlayerRoot(
+    app: QuietPlayerApplication,
+    onRequestSystemUnlock: (onSuccess: () -> Unit, onDenied: (String?) -> Unit) -> Unit
+) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -99,12 +204,33 @@ private fun QuietPlayerRoot(app: QuietPlayerApplication) {
     val serverState by app.wifiTransferServer.state.collectAsStateWithLifecycle()
 
     var currentFolderPath by rememberSaveable { mutableStateOf("") }
+    var isSelectionMode by rememberSaveable { mutableStateOf(false) }
     var showMobilePlayer by rememberSaveable { mutableStateOf(false) }
     var showWiFiTransfer by rememberSaveable { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var alertMessage by remember { mutableStateOf<String?>(null) }
+
+    fun runWithUnlockGuard(action: () -> Unit) {
+        if (!playbackState.isSleepLocked) {
+            action()
+            return
+        }
+        onRequestSystemUnlock(
+            {
+                app.playbackEngine.unlockSleepLock()
+                action()
+            },
+            { msg ->
+                if (!msg.isNullOrBlank()) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar(msg)
+                    }
+                }
+            }
+        )
+    }
 
     // Request POST_NOTIFICATIONS on Android 13+ once
     val notificationPermLauncher = rememberLauncherForActivityResult(
@@ -177,8 +303,9 @@ private fun QuietPlayerRoot(app: QuietPlayerApplication) {
         }
     }
 
-    BackHandler(enabled = showWiFiTransfer || showMobilePlayer || currentFolderPath.isNotEmpty()) {
+    BackHandler(enabled = isSelectionMode || showWiFiTransfer || showMobilePlayer || currentFolderPath.isNotEmpty()) {
         when {
+            isSelectionMode -> isSelectionMode = false
             showWiFiTransfer -> showWiFiTransfer = false
             showMobilePlayer -> showMobilePlayer = false
             currentFolderPath.isNotEmpty() -> {
@@ -214,19 +341,29 @@ private fun QuietPlayerRoot(app: QuietPlayerApplication) {
                             playbackState = playbackState,
                             resumeTrack = resumeTrack,
                             hasBottomMiniBar = false,
+                            isSelectionMode = isSelectionMode,
+                            onSelectionModeChange = { isSelectionMode = it },
                             onNavigateBack = {
                                 currentFolderPath = currentFolderPath.substringBeforeLast('/', "")
                             },
                             onOpenFolder = { path -> currentFolderPath = path },
                             onPlayTrack = { track, tracks ->
-                                val siblings = if (track.folderPath == currentFolderPath && tracks.isNotEmpty()) {
-                                    tracks
-                                } else {
-                                    app.libraryRepository.siblingTracks(track)
+                                runWithUnlockGuard {
+                                    val siblings = if (track.folderPath == currentFolderPath && tracks.isNotEmpty()) {
+                                        tracks
+                                    } else {
+                                        app.libraryRepository.siblingTracks(track)
+                                    }
+                                    app.playbackEngine.playTrack(track, siblings)
                                 }
-                                app.playbackEngine.playTrack(track, siblings)
                             },
-                            onTogglePlayPause = { app.playbackEngine.togglePlayPause() },
+                            onTogglePlayPause = {
+                                if (playbackState.isPlaying) {
+                                    app.playbackEngine.pause()
+                                } else {
+                                    runWithUnlockGuard { app.playbackEngine.togglePlayPause() }
+                                }
+                            },
                             onOpenWiFiTransfer = { showWiFiTransfer = true },
                             onCreateFolder = { name ->
                                 val res = app.libraryRepository.createFolder(name, currentFolderPath)
@@ -241,6 +378,12 @@ private fun QuietPlayerRoot(app: QuietPlayerApplication) {
                             onDeleteItem = { rel ->
                                 val res = app.libraryRepository.deleteItem(rel)
                                 res.exceptionOrNull()?.let { alertMessage = it.message }
+                            },
+                            onDeleteItems = { relList ->
+                                val count = app.libraryRepository.deleteItems(relList)
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("已删除 $count 个项目")
+                                }
                             },
                             onToggleTrackCompleted = { track ->
                                 app.progressStore.toggleCompleted(
@@ -264,12 +407,22 @@ private fun QuietPlayerRoot(app: QuietPlayerApplication) {
                             playbackState = playbackState,
                             isEmbeddedPane = true,
                             onCollapse = {},
-                            onTogglePlayPause = { app.playbackEngine.togglePlayPause() },
+                            onTogglePlayPause = {
+                                if (playbackState.isPlaying) {
+                                    app.playbackEngine.pause()
+                                } else {
+                                    runWithUnlockGuard { app.playbackEngine.togglePlayPause() }
+                                }
+                            },
                             onSeekTo = { app.playbackEngine.seekTo(it) },
                             onSkipBackward = { app.playbackEngine.skipBackward() },
                             onSkipForward = { app.playbackEngine.skipForward() },
-                            onPlayPrevious = { app.playbackEngine.playPrevious() },
-                            onPlayNext = { app.playbackEngine.playNext() },
+                            onPlayPrevious = {
+                                runWithUnlockGuard { app.playbackEngine.playPrevious() }
+                            },
+                            onPlayNext = {
+                                runWithUnlockGuard { app.playbackEngine.playNext() }
+                            },
                             onOpenSpeedSheet = { showSpeedSheet = true },
                             onOpenSleepSheet = { showSleepSheet = true },
                             onOpenQueueSheet = { showQueueSheet = true },
@@ -285,12 +438,22 @@ private fun QuietPlayerRoot(app: QuietPlayerApplication) {
                             playbackState = playbackState,
                             isEmbeddedPane = false,
                             onCollapse = { showMobilePlayer = false },
-                            onTogglePlayPause = { app.playbackEngine.togglePlayPause() },
+                            onTogglePlayPause = {
+                                if (playbackState.isPlaying) {
+                                    app.playbackEngine.pause()
+                                } else {
+                                    runWithUnlockGuard { app.playbackEngine.togglePlayPause() }
+                                }
+                            },
                             onSeekTo = { app.playbackEngine.seekTo(it) },
                             onSkipBackward = { app.playbackEngine.skipBackward() },
                             onSkipForward = { app.playbackEngine.skipForward() },
-                            onPlayPrevious = { app.playbackEngine.playPrevious() },
-                            onPlayNext = { app.playbackEngine.playNext() },
+                            onPlayPrevious = {
+                                runWithUnlockGuard { app.playbackEngine.playPrevious() }
+                            },
+                            onPlayNext = {
+                                runWithUnlockGuard { app.playbackEngine.playNext() }
+                            },
                             onOpenSpeedSheet = { showSpeedSheet = true },
                             onOpenSleepSheet = { showSleepSheet = true },
                             onOpenQueueSheet = { showQueueSheet = true },
@@ -306,20 +469,30 @@ private fun QuietPlayerRoot(app: QuietPlayerApplication) {
                                 cachedDurations = cachedDurations,
                                 playbackState = playbackState,
                                 resumeTrack = resumeTrack,
-                                hasBottomMiniBar = playbackState.currentTrack != null,
+                                hasBottomMiniBar = playbackState.currentTrack != null && !isSelectionMode,
+                                isSelectionMode = isSelectionMode,
+                                onSelectionModeChange = { isSelectionMode = it },
                                 onNavigateBack = {
                                     currentFolderPath = currentFolderPath.substringBeforeLast('/', "")
                                 },
                                 onOpenFolder = { path -> currentFolderPath = path },
                                 onPlayTrack = { track, tracks ->
-                                    val siblings = if (track.folderPath == currentFolderPath && tracks.isNotEmpty()) {
-                                        tracks
-                                    } else {
-                                        app.libraryRepository.siblingTracks(track)
+                                    runWithUnlockGuard {
+                                        val siblings = if (track.folderPath == currentFolderPath && tracks.isNotEmpty()) {
+                                            tracks
+                                        } else {
+                                            app.libraryRepository.siblingTracks(track)
+                                        }
+                                        app.playbackEngine.playTrack(track, siblings)
                                     }
-                                    app.playbackEngine.playTrack(track, siblings)
                                 },
-                                onTogglePlayPause = { app.playbackEngine.togglePlayPause() },
+                                onTogglePlayPause = {
+                                    if (playbackState.isPlaying) {
+                                        app.playbackEngine.pause()
+                                    } else {
+                                        runWithUnlockGuard { app.playbackEngine.togglePlayPause() }
+                                    }
+                                },
                                 onOpenWiFiTransfer = { showWiFiTransfer = true },
                                 onCreateFolder = { name ->
                                     val res = app.libraryRepository.createFolder(name, currentFolderPath)
@@ -335,6 +508,12 @@ private fun QuietPlayerRoot(app: QuietPlayerApplication) {
                                     val res = app.libraryRepository.deleteItem(rel)
                                     res.exceptionOrNull()?.let { alertMessage = it.message }
                                 },
+                                onDeleteItems = { relList ->
+                                    val count = app.libraryRepository.deleteItems(relList)
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("已删除 $count 个项目")
+                                    }
+                                },
                                 onToggleTrackCompleted = { track ->
                                     app.progressStore.toggleCompleted(
                                         track.relativePath,
@@ -344,10 +523,16 @@ private fun QuietPlayerRoot(app: QuietPlayerApplication) {
                                 modifier = Modifier.fillMaxSize()
                             )
 
-                            if (playbackState.currentTrack != null) {
+                            if (playbackState.currentTrack != null && !isSelectionMode) {
                                 MiniPlayerBar(
                                     playbackState = playbackState,
-                                    onTogglePlayPause = { app.playbackEngine.togglePlayPause() },
+                                    onTogglePlayPause = {
+                                        if (playbackState.isPlaying) {
+                                            app.playbackEngine.pause()
+                                        } else {
+                                            runWithUnlockGuard { app.playbackEngine.togglePlayPause() }
+                                        }
+                                    },
                                     onOpenPlayer = { showMobilePlayer = true },
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
@@ -393,7 +578,9 @@ private fun QuietPlayerRoot(app: QuietPlayerApplication) {
         QueueSheet(
             playbackState = playbackState,
             onSelectTrack = { track ->
-                app.playbackEngine.playTrack(track, playbackState.queue)
+                runWithUnlockGuard {
+                    app.playbackEngine.playTrack(track, playbackState.queue)
+                }
             },
             onDismiss = { showQueueSheet = false }
         )

@@ -13,7 +13,8 @@ data class PersistedProgressState(
     val lastTrackPerFolder: Map<String, String> = emptyMap(),
     val lastPlayedRelativePath: String? = null,
     val playbackRate: Float = 1.0f,
-    val defaultSleepEpisodes: Int = 3
+    val defaultSleepEpisodes: Int = 3,
+    val isSleepLocked: Boolean = false
 )
 
 class ProgressStore(context: Context) {
@@ -151,6 +152,14 @@ class ProgressStore(context: Context) {
         }
     }
 
+    fun setSleepLocked(locked: Boolean) {
+        synchronized(lock) {
+            val nextState = _state.value.copy(isSleepLocked = locked)
+            _state.value = nextState
+            saveLocked(nextState, force = true)
+        }
+    }
+
     fun handleRename(oldRelativePath: String, newRelativePath: String, isDirectory: Boolean) {
         synchronized(lock) {
             val current = _state.value
@@ -279,7 +288,8 @@ class ProgressStore(context: Context) {
                 lastTrackPerFolder = folderMap,
                 lastPlayedRelativePath = lastPlayed,
                 playbackRate = json.optDouble("playbackRate", 1.0).toFloat().coerceIn(0.5f, 3.0f),
-                defaultSleepEpisodes = json.optInt("defaultSleepEpisodes", 3).coerceIn(1, 99)
+                defaultSleepEpisodes = json.optInt("defaultSleepEpisodes", 3).coerceIn(1, 99),
+                isSleepLocked = json.optBoolean("isSleepLocked", false)
             )
         } catch (_: Exception) {
             PersistedProgressState()
@@ -316,6 +326,7 @@ class ProgressStore(context: Context) {
             }
             root.put("playbackRate", state.playbackRate.toDouble())
             root.put("defaultSleepEpisodes", state.defaultSleepEpisodes)
+            root.put("isSleepLocked", state.isSleepLocked)
 
             val tmp = File(file.parentFile, "progress.json.tmp")
             tmp.writeText(root.toString(), Charsets.UTF_8)

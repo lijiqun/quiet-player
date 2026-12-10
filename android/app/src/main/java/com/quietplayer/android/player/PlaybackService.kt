@@ -6,6 +6,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.quietplayer.android.MainActivity
@@ -17,30 +18,66 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        setMediaNotificationProvider(DefaultMediaNotificationProvider(this))
+
         val app = application as QuietPlayerApplication
         val engine = app.playbackEngine
 
         val forwardingPlayer = object : ForwardingPlayer(engine.exoPlayer) {
             override fun getAvailableCommands(): Player.Commands {
                 return super.getAvailableCommands().buildUpon()
+                    .add(Player.COMMAND_PLAY_PAUSE)
                     .add(Player.COMMAND_SEEK_TO_NEXT)
                     .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS)
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_BACK)
                     .add(Player.COMMAND_SEEK_FORWARD)
+                    .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                    .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+                    .add(Player.COMMAND_GET_METADATA)
                     .build()
             }
 
             override fun isCommandAvailable(command: Int): Boolean {
                 return when (command) {
-                    Player.COMMAND_SEEK_TO_NEXT,
-                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> engine.uiState.value.canPlayNext
+                    Player.COMMAND_PLAY_PAUSE,
                     Player.COMMAND_SEEK_TO_PREVIOUS,
                     Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
                     Player.COMMAND_SEEK_BACK,
-                    Player.COMMAND_SEEK_FORWARD -> true
+                    Player.COMMAND_SEEK_FORWARD,
+                    Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                    Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                    Player.COMMAND_GET_METADATA -> true
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> engine.uiState.value.canPlayNext
                     else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun play() {
+                if (engine.isSleepLocked()) {
+                    engine.notifySleepLockedFromExternal()
+                    super.pause()
+                    return
+                }
+                engine.play()
+            }
+
+            override fun pause() {
+                engine.pause()
+            }
+
+            override fun setPlayWhenReady(playWhenReady: Boolean) {
+                if (playWhenReady) {
+                    if (engine.isSleepLocked()) {
+                        engine.notifySleepLockedFromExternal()
+                        super.pause()
+                        return
+                    }
+                    engine.play()
+                } else {
+                    engine.pause()
                 }
             }
 
@@ -63,6 +100,22 @@ class PlaybackService : MediaSessionService() {
             override fun seekToPreviousMediaItem() {
                 engine.playPrevious()
             }
+
+            override fun seekBack() {
+                engine.skipBackward()
+            }
+
+            override fun seekForward() {
+                engine.skipForward()
+            }
+
+            override fun seekTo(positionMs: Long) {
+                engine.seekTo(positionMs)
+            }
+
+            override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+                engine.seekTo(positionMs)
+            }
         }
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
@@ -75,9 +128,11 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        mediaSession = MediaSession.Builder(this, forwardingPlayer)
+        val session = MediaSession.Builder(this, forwardingPlayer)
             .setSessionActivity(pendingIntent)
             .build()
+        mediaSession = session
+        addSession(session)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {

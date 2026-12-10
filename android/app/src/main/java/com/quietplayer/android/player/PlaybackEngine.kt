@@ -1,8 +1,17 @@
 package com.quietplayer.android.player
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -10,6 +19,9 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import com.quietplayer.android.data.LibraryRepository
 import com.quietplayer.android.data.ProgressStore
 import com.quietplayer.android.model.AudioTrack
@@ -25,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
 import kotlin.math.ceil
 
 class PlaybackEngine(
@@ -49,19 +62,39 @@ class PlaybackEngine(
         .build()
 
     private val _uiState = MutableStateFlow(
-        PlaybackUiState(playbackRate = progressStore.state.value.playbackRate)
+        PlaybackUiState(
+            playbackRate = progressStore.state.value.playbackRate,
+            isSleepLocked = progressStore.state.value.isSleepLocked,
+            statusBanner = if (progressStore.state.value.isSleepLocked) {
+                "上次已按睡眠定时停止，点击播放需系统解锁验证"
+            } else {
+                null
+            }
+        )
     )
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
+
+    private val artworkBytes: ByteArray by lazy { renderDefaultCoverPngBytes() }
 
     private var positionPollJob: Job? = null
     private var minuteSleepJob: Job? = null
     private var serviceStarted = false
     private var handledEndForTrackPath: String? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
 
     init {
         exoPlayer.playbackParameters = PlaybackParameters(progressStore.state.value.playbackRate)
         exoPlayer.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && isSleepLocked()) {
+                    exoPlayer.pause()
+                    _uiState.value = _uiState.value.copy(
+                        isPlaying = false,
+                        statusBanner = "睡眠定时已停止，请解锁后继续播放"
+                    )
+                    return
+                }
                 _uiState.value = _uiState.value.copy(isPlaying = isPlaying)
                 if (isPlaying) {
                     startPositionPolling()
@@ -84,6 +117,41 @@ class PlaybackEngine(
         })
     }
 
+    fun isSleepLocked(): Boolean = _uiState.value.isSleepLocked
+
+    fun unlockSleepLock() {
+        progressStore.setSleepLocked(false)
+        _uiState.value = _uiState.value.copy(
+            isSleepLocked = false,
+            statusBanner = null
+        )
+    }
+
+    fun notifySleepLockedFromExternal() {
+        _uiState.value = _uiState.value.copy(
+            isPlaying = false,
+            statusBanner = "睡眠定时已停止，请打开静听完成系统解锁后继续播放"
+        )
+    }
+
+    fun connectMediaSessionController() {
+        if (mediaController != null || controllerFuture != null) return
+        try {
+            val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+            val future = MediaController.Builder(context, token).buildAsync()
+            controllerFuture = future
+            future.addListener({
+                try {
+                    mediaController = future.get()
+                } catch (_: Exception) {
+                    controllerFuture = null
+                }
+            }, ContextCompat.getMainExecutor(context))
+        } catch (_: Exception) {
+            controllerFuture = null
+        }
+    }
+
     fun restoreLastPlayedIfAvailable() {
         if (_uiState.value.currentTrack != null) return
         val lastPath = progressStore.lastPlayedPath() ?: return
@@ -93,6 +161,10 @@ class PlaybackEngine(
     }
 
     fun resumeLastPlayed() {
+        if (isSleepLocked()) {
+            notifySleepLockedFromExternal()
+            return
+        }
         val current = _uiState.value.currentTrack
         if (current != null) {
             val siblings = libraryRepository.siblingTracks(current)
@@ -106,6 +178,10 @@ class PlaybackEngine(
     }
 
     fun playTrack(track: AudioTrack, folderTracks: List<AudioTrack>) {
+        if (isSleepLocked()) {
+            notifySleepLockedFromExternal()
+            return
+        }
         _uiState.value = _uiState.value.copy(statusBanner = null)
         prepareQueueAndLoad(track, folderTracks, shouldAutoPlay = true)
     }
@@ -124,8 +200,13 @@ class PlaybackEngine(
     }
 
     fun play() {
+        if (isSleepLocked()) {
+            notifySleepLockedFromExternal()
+            return
+        }
         val track = _uiState.value.currentTrack ?: return
         ensureServiceStarted()
+        connectMediaSessionController()
         exoPlayer.volume = 1.0f
         handledEndForTrackPath = null
         val dur = _uiState.value.durationMs
@@ -161,6 +242,10 @@ class PlaybackEngine(
     }
 
     fun playNext() {
+        if (isSleepLocked()) {
+            notifySleepLockedFromExternal()
+            return
+        }
         val state = _uiState.value
         if (!state.canPlayNext) return
         val nextTrack = state.queue[state.currentIndex + 1]
@@ -171,6 +256,10 @@ class PlaybackEngine(
     fun playPrevious() {
         if (exoPlayer.currentPosition > 5_000L) {
             seekTo(0L)
+            return
+        }
+        if (isSleepLocked()) {
+            notifySleepLockedFromExternal()
             return
         }
         val state = _uiState.value
@@ -250,13 +339,15 @@ class PlaybackEngine(
         } else {
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
+            progressStore.setSleepLocked(false)
             _uiState.value = _uiState.value.copy(
                 currentTrack = null,
                 queue = emptyList(),
                 currentIndex = 0,
                 isPlaying = false,
                 currentPositionMs = 0L,
-                durationMs = 0L
+                durationMs = 0L,
+                isSleepLocked = false
             )
         }
     }
@@ -306,7 +397,10 @@ class PlaybackEngine(
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(track.title)
+                    .setDisplayTitle(track.title)
+                    .setArtist(track.displayFolderName)
                     .setAlbumTitle(track.displayFolderName)
+                    .setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
                     .build()
             )
             .build()
@@ -366,7 +460,11 @@ class PlaybackEngine(
                             currentPositionMs = finalDuration
                         )
                     }
-                    _uiState.value = _uiState.value.copy(statusBanner = "已完成定时播放，已自动停止")
+                    progressStore.setSleepLocked(true)
+                    _uiState.value = _uiState.value.copy(
+                        isSleepLocked = true,
+                        statusBanner = "已播完设定集数并定位到下一集，下次播放需系统解锁"
+                    )
                 } else {
                     val nextRemaining = mode.remaining - 1
                     _uiState.value = _uiState.value.copy(
@@ -377,11 +475,13 @@ class PlaybackEngine(
                         prepareQueueAndLoad(nextTrack, state.queue, shouldAutoPlay = true)
                     } else {
                         exoPlayer.pause()
+                        progressStore.setSleepLocked(true)
                         _uiState.value = _uiState.value.copy(
                             sleepTimerMode = SleepTimerMode.Off,
                             isPlaying = false,
                             currentPositionMs = finalDuration,
-                            statusBanner = "已播完最后一集，已自动停止"
+                            isSleepLocked = true,
+                            statusBanner = "已播完最后一集并停止，下次播放需系统解锁"
                         )
                     }
                 }
@@ -443,13 +543,15 @@ class PlaybackEngine(
             while (isActive) {
                 val remainingMs = endTimeMillis - System.currentTimeMillis()
                 if (remainingMs <= 0L) {
+                    pause()
+                    exoPlayer.volume = 1.0f
+                    progressStore.setSleepLocked(true)
                     _uiState.value = _uiState.value.copy(
                         sleepTimerMode = SleepTimerMode.Off,
                         sleepRemainingSeconds = 0,
-                        statusBanner = "睡眠定时结束，已自动停止"
+                        isSleepLocked = true,
+                        statusBanner = "睡眠定时结束已自动停止，下次播放需系统解锁"
                     )
-                    pause()
-                    exoPlayer.volume = 1.0f
                     break
                 }
                 val remSec = ceil(remainingMs / 1000.0).toInt().coerceAtLeast(0)
@@ -476,5 +578,48 @@ class PlaybackEngine(
             serviceStarted = true
         } catch (_: Exception) {
         }
+    }
+
+    private fun renderDefaultCoverPngBytes(): ByteArray {
+        val size = 256
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, size.toFloat(), size.toFloat(),
+                0xFF1E2B4D.toInt(), 0xFF2C4678.toInt(),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
+
+        val moonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFE6C48A.toInt()
+            style = Paint.Style.FILL
+        }
+        val cx = size * 0.44f
+        val cy = size * 0.45f
+        val r = size * 0.22f
+        val outer = Path().apply { addCircle(cx, cy, r, Path.Direction.CW) }
+        val inner = Path().apply { addCircle(cx + r * 0.46f, cy - r * 0.28f, r * 0.85f, Path.Direction.CW) }
+        outer.op(inner, Path.Op.DIFFERENCE)
+        canvas.drawPath(outer, moonPaint)
+
+        val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFE6C48A.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+            strokeCap = Paint.Cap.ROUND
+        }
+        val acx = size * 0.48f
+        val acy = size * 0.48f
+        for (rad in floatArrayOf(size * 0.14f, size * 0.21f, size * 0.28f)) {
+            canvas.drawArc(RectF(acx - rad, acy - rad, acx + rad, acy + rad), -52f, 72f, false, arcPaint)
+        }
+
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        bmp.recycle()
+        return out.toByteArray()
     }
 }

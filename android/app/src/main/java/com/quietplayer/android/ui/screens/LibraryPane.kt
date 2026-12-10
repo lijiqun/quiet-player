@@ -6,6 +6,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachPointer
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,16 +23,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -46,14 +56,26 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +94,10 @@ import com.quietplayer.android.model.formatBytes
 import com.quietplayer.android.model.formatDurationMs
 import com.quietplayer.android.ui.components.WaveformIcon
 import com.quietplayer.android.ui.theme.QpColors
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 private data class ItemActionTarget(
     val relativePath: String,
@@ -90,6 +116,8 @@ fun LibraryPane(
     playbackState: PlaybackUiState,
     resumeTrack: AudioTrack?,
     hasBottomMiniBar: Boolean,
+    isSelectionMode: Boolean,
+    onSelectionModeChange: (Boolean) -> Unit,
     onNavigateBack: () -> Unit,
     onOpenFolder: (String) -> Unit,
     onPlayTrack: (AudioTrack, List<AudioTrack>) -> Unit,
@@ -100,6 +128,7 @@ fun LibraryPane(
     onImportFolderTree: () -> Unit,
     onRenameItem: (String, String) -> Unit,
     onDeleteItem: (String) -> Unit,
+    onDeleteItems: (List<String>) -> Unit,
     onToggleTrackCompleted: (AudioTrack) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -110,256 +139,529 @@ fun LibraryPane(
     var renameTarget by remember { mutableStateOf<ItemActionTarget?>(null) }
     var renameText by remember { mutableStateOf("") }
 
+    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+
+    val selectablePaths = remember(listing) {
+        listing.folders.map { it.relativePath } + listing.tracks.map { it.relativePath }
+    }
+
+    LaunchedEffect(currentFolderPath) {
+        selectedPaths = emptySet()
+        onSelectionModeChange(false)
+    }
+
+    LaunchedEffect(isSelectionMode) {
+        if (!isSelectionMode) {
+            selectedPaths = emptySet()
+        }
+    }
+
+    LaunchedEffect(selectablePaths) {
+        val valid = selectablePaths.toSet()
+        selectedPaths = selectedPaths.intersect(valid)
+        if (selectablePaths.isEmpty() && isSelectionMode) {
+            onSelectionModeChange(false)
+        }
+    }
+
+    val lazyListState = rememberLazyListState()
+    var listHeightPx by remember { mutableIntStateOf(0) }
+
+    // Drag-to-select state
+    var isDragSelecting by remember { mutableStateOf(false) }
+    var dragAnchorIndex by remember { mutableIntStateOf(-1) }
+    var dragAddMode by remember { mutableStateOf(true) }
+    var dragBaseSelection by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var currentPointerY by remember { mutableFloatStateOf(0f) }
+
+    val latestSelectablePaths by rememberUpdatedState(selectablePaths)
+    val latestSelectedPaths by rememberUpdatedState(selectedPaths)
+    val density = LocalDensity.current
+    val leftRailWidthPx = with(density) { 64.dp.toPx() }
+    val edgeThresholdPx = with(density) { 58.dp.toPx() }
+
+    fun indexAtY(y: Float): Int {
+        val visible = lazyListState.layoutInfo.visibleItemsInfo
+        for (info in visible) {
+            val key = info.key as? String ?: continue
+            if (!key.startsWith("item:")) continue
+            val top = info.offset.toFloat()
+            val bottom = top + info.size.toFloat()
+            if (y in top..bottom) {
+                val path = key.removePrefix("item:")
+                return latestSelectablePaths.indexOf(path)
+            }
+        }
+        // Fallback: clamp to nearest visible selectable item
+        val selectableVisible = visible.filter { (it.key as? String)?.startsWith("item:") == true }
+        if (selectableVisible.isEmpty()) return -1
+        val first = selectableVisible.first()
+        val last = selectableVisible.last()
+        return if (y < first.offset) {
+            latestSelectablePaths.indexOf((first.key as String).removePrefix("item:"))
+        } else if (y > last.offset + last.size) {
+            latestSelectablePaths.indexOf((last.key as String).removePrefix("item:"))
+        } else {
+            -1
+        }
+    }
+
+    fun applyDragRange(targetIndex: Int) {
+        if (dragAnchorIndex < 0 || targetIndex < 0) return
+        val lo = min(dragAnchorIndex, targetIndex)
+        val hi = max(dragAnchorIndex, targetIndex)
+        val rangePaths = latestSelectablePaths.subList(lo, hi + 1).toSet()
+        selectedPaths = if (dragAddMode) {
+            dragBaseSelection + rangePaths
+        } else {
+            dragBaseSelection - rangePaths
+        }
+    }
+
+    fun startDragSelectionAt(y: Float) {
+        val idx = indexAtY(y)
+        if (idx < 0) return
+        val path = latestSelectablePaths.getOrNull(idx) ?: return
+        isDragSelecting = true
+        dragAnchorIndex = idx
+        dragBaseSelection = latestSelectedPaths
+        dragAddMode = path !in latestSelectedPaths
+        currentPointerY = y
+        applyDragRange(idx)
+    }
+
+    fun updateDragSelectionAt(y: Float) {
+        if (!isDragSelecting) return
+        currentPointerY = y
+        val idx = indexAtY(y)
+        if (idx >= 0) {
+            applyDragRange(idx)
+        }
+    }
+
+    fun endDragSelection() {
+        isDragSelecting = false
+        dragAnchorIndex = -1
+    }
+
+    // Auto-scroll when dragging near top or bottom edge during selection
+    LaunchedEffect(isDragSelecting) {
+        if (!isDragSelecting) return@LaunchedEffect
+        while (isDragSelecting) {
+            val h = listHeightPx.toFloat()
+            if (h > edgeThresholdPx * 2f) {
+                val delta = when {
+                    currentPointerY < edgeThresholdPx -> {
+                        val factor = ((edgeThresholdPx - currentPointerY) / edgeThresholdPx).coerceIn(0.2f, 1.5f)
+                        -18f * factor
+                    }
+                    currentPointerY > h - edgeThresholdPx -> {
+                        val factor = ((currentPointerY - (h - edgeThresholdPx)) / edgeThresholdPx).coerceIn(0.2f, 1.5f)
+                        18f * factor
+                    }
+                    else -> 0f
+                }
+                if (delta != 0f) {
+                    lazyListState.scrollBy(delta)
+                    val idx = indexAtY(currentPointerY)
+                    if (idx >= 0) applyDragRange(idx)
+                }
+            }
+            delay(16L)
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(QpColors.BgParchment)
     ) {
         // Top Header Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (currentFolderPath.isEmpty()) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_brand_logo),
-                    contentDescription = "静听",
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = "本地资料库",
-                    fontSize = 15.sp,
-                    color = QpColors.TextSecondary,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                IconButton(
-                    onClick = onNavigateBack,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "返回",
-                        tint = QpColors.TextPrimary
-                    )
+        if (isSelectionMode) {
+            SelectionTopBar(
+                selectedCount = selectedPaths.size,
+                allSelected = selectablePaths.isNotEmpty() && selectedPaths.size == selectablePaths.size,
+                onCancel = {
+                    selectedPaths = emptySet()
+                    onSelectionModeChange(false)
+                },
+                onToggleSelectAll = {
+                    selectedPaths = if (selectedPaths.size == selectablePaths.size) {
+                        emptySet()
+                    } else {
+                        selectablePaths.toSet()
+                    }
+                },
+                onDeleteClick = {
+                    if (selectedPaths.isNotEmpty()) {
+                        showBatchDeleteConfirm = true
+                    }
                 }
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = currentFolderPath.substringAfterLast('/'),
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    color = QpColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // Wi-Fi Transfer Pill
+            )
             Row(
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(QpColors.ContainerLinen.copy(alpha = 0.72f))
-                    .border(1.dp, QpColors.DividerStroke, CircleShape)
-                    .clickable(onClick = onOpenWiFiTransfer)
-                    .padding(horizontal = 13.dp, vertical = 8.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Wifi,
-                    contentDescription = null,
-                    tint = QpColors.AccentInkBlue,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Wi-Fi 传书",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = QpColors.TextPrimary
+                    text = "提示：点击或沿左侧勾选区上下拖动，可快速连续选择",
+                    fontSize = 12.sp,
+                    color = QpColors.TextSecondary
                 )
             }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (currentFolderPath.isEmpty()) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_brand_logo),
+                        contentDescription = "静听",
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = "本地资料库",
+                        fontSize = 15.sp,
+                        color = QpColors.TextSecondary,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    IconButton(
+                        onClick = onNavigateBack,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回",
+                            tint = QpColors.TextPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = currentFolderPath.substringAfterLast('/'),
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        color = QpColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
-            Spacer(modifier = Modifier.width(8.dp))
-
-            // Add Button + Menu
-            Box {
-                Box(
+                // Wi-Fi Transfer Pill
+                Row(
                     modifier = Modifier
-                        .size(36.dp)
                         .clip(CircleShape)
                         .background(QpColors.ContainerLinen.copy(alpha = 0.72f))
                         .border(1.dp, QpColors.DividerStroke, CircleShape)
-                        .clickable { showAddMenu = true },
-                    contentAlignment = Alignment.Center
+                        .clickable(onClick = onOpenWiFiTransfer)
+                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "添加音频或文件夹",
-                        tint = QpColors.TextPrimary,
-                        modifier = Modifier.size(20.dp)
+                        imageVector = Icons.Rounded.Wifi,
+                        contentDescription = null,
+                        tint = QpColors.AccentInkBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Wi-Fi 传书",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = QpColors.TextPrimary
                     )
                 }
 
-                DropdownMenu(
-                    expanded = showAddMenu,
-                    onDismissRequest = { showAddMenu = false },
-                    containerColor = QpColors.SurfaceIvory
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("新建文件夹", color = QpColors.TextPrimary) },
-                        leadingIcon = {
-                            Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, tint = QpColors.AccentAmberGold)
-                        },
-                        onClick = {
-                            showAddMenu = false
-                            newFolderName = ""
-                            showNewFolderDialog = true
+                Spacer(modifier = Modifier.width(8.dp))
+
+                // Add & Batch Select Menu
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(QpColors.ContainerLinen.copy(alpha = 0.72f))
+                            .border(1.dp, QpColors.DividerStroke, CircleShape)
+                            .clickable { showAddMenu = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "菜单",
+                            tint = QpColors.TextPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = showAddMenu,
+                        onDismissRequest = { showAddMenu = false },
+                        containerColor = QpColors.SurfaceIvory
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("新建文件夹", color = QpColors.TextPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, tint = QpColors.AccentAmberGold)
+                            },
+                            onClick = {
+                                showAddMenu = false
+                                newFolderName = ""
+                                showNewFolderDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("导入音频文件", color = QpColors.TextPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.AudioFile, contentDescription = null, tint = QpColors.AccentInkBlue)
+                            },
+                            onClick = {
+                                showAddMenu = false
+                                onImportAudioFiles()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("导入整个文件夹", color = QpColors.TextPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Folder, contentDescription = null, tint = QpColors.AccentAmberGold)
+                            },
+                            onClick = {
+                                showAddMenu = false
+                                onImportFolderTree()
+                            }
+                        )
+                        if (selectablePaths.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("批量选择 / 删除", color = QpColors.TextPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.Checklist, contentDescription = null, tint = QpColors.AccentInkBlue)
+                                },
+                                onClick = {
+                                    showAddMenu = false
+                                    selectedPaths = emptySet()
+                                    onSelectionModeChange(true)
+                                }
+                            )
                         }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("导入音频文件", color = QpColors.TextPrimary) },
-                        leadingIcon = {
-                            Icon(Icons.Outlined.AudioFile, contentDescription = null, tint = QpColors.AccentInkBlue)
-                        },
-                        onClick = {
-                            showAddMenu = false
-                            onImportAudioFiles()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("导入整个文件夹", color = QpColors.TextPrimary) },
-                        leadingIcon = {
-                            Icon(Icons.Outlined.Folder, contentDescription = null, tint = QpColors.AccentAmberGold)
-                        },
-                        onClick = {
-                            showAddMenu = false
-                            onImportFolderTree()
-                        }
-                    )
+                    }
                 }
             }
         }
 
-        // Scrollable Content
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 6.dp,
-                bottom = if (hasBottomMiniBar) 104.dp else 24.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            if (resumeTrack != null) {
-                item(key = "resume_card") {
-                    val prog = progressState.tracks[resumeTrack.relativePath]
-                    val effectiveDur = cachedDurations[resumeTrack.relativePath]
-                        ?: resumeTrack.durationMs
-                        ?: prog?.durationMs
-                        ?: 0L
-                    val isPlayingThis = playbackState.currentTrack?.relativePath == resumeTrack.relativePath &&
-                        playbackState.isPlaying
-                    val displayPos = if (playbackState.currentTrack?.relativePath == resumeTrack.relativePath) {
-                        playbackState.currentPositionMs
-                    } else {
-                        prog?.positionMs ?: 0L
-                    }
-
-                    ResumeCard(
-                        title = resumeTrack.title,
-                        folderName = resumeTrack.displayFolderName,
-                        positionMs = displayPos,
-                        durationMs = effectiveDur,
-                        isPlaying = isPlayingThis,
-                        label = if (currentFolderPath.isEmpty()) "继续播放" else "本目录上次听到",
-                        onClick = {
-                            if (playbackState.currentTrack?.relativePath == resumeTrack.relativePath) {
-                                onTogglePlayPause()
-                            } else {
-                                onPlayTrack(resumeTrack, listing.tracks)
+        // Scrollable List with Left-Rail Immediate Drag Select + Long-Press Drag Select
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { listHeightPx = it.height }
+                .pointerInput(isSelectionMode, selectablePaths) {
+                    if (!isSelectionMode) return@pointerInput
+                    awaitEachPointer {
+                        val down = awaitFirstDown(
+                            requireUnconsumed = false,
+                            pass = PointerEventPass.Initial
+                        )
+                        if (down.position.x <= leftRailWidthPx) {
+                            val touchSlop = viewConfiguration.touchSlop
+                            var dragStarted = false
+                            var prevY = down.position.y
+                            while (true) {
+                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    if (dragStarted) {
+                                        endDragSelection()
+                                    }
+                                    break
+                                }
+                                val dx = change.position.x - down.position.x
+                                val dy = change.position.y - down.position.y
+                                if (!dragStarted) {
+                                    if (abs(dy) > touchSlop && abs(dy) >= abs(dx)) {
+                                        dragStarted = true
+                                        change.consume()
+                                        startDragSelectionAt(down.position.y)
+                                        updateDragSelectionAt(change.position.y)
+                                    } else if (abs(dx) > touchSlop && abs(dx) > abs(dy)) {
+                                        break
+                                    }
+                                } else {
+                                    change.consume()
+                                    if (abs(change.position.y - prevY) > 1f) {
+                                        prevY = change.position.y
+                                        updateDragSelectionAt(change.position.y)
+                                    }
+                                }
                             }
                         }
+                    }
+                }
+                .pointerInput(isSelectionMode, selectablePaths) {
+                    if (!isSelectionMode) return@pointerInput
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { offset -> startDragSelectionAt(offset.y) },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            updateDragSelectionAt(change.position.y)
+                        },
+                        onDragEnd = { endDragSelection() },
+                        onDragCancel = { endDragSelection() }
                     )
                 }
-            }
+        ) {
+            LazyColumn(
+                state = lazyListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 6.dp,
+                    bottom = if (hasBottomMiniBar) 104.dp else 28.dp
+                )
+            ) {
+                if (!isSelectionMode && resumeTrack != null) {
+                    item(key = "resume_card") {
+                        val prog = progressState.tracks[resumeTrack.relativePath]
+                        val effectiveDur = cachedDurations[resumeTrack.relativePath]
+                            ?: resumeTrack.durationMs
+                            ?: prog?.durationMs
+                            ?: 0L
+                        val isPlayingThis = playbackState.currentTrack?.relativePath == resumeTrack.relativePath &&
+                            playbackState.isPlaying
+                        val displayPos = if (playbackState.currentTrack?.relativePath == resumeTrack.relativePath) {
+                            playbackState.currentPositionMs
+                        } else {
+                            prog?.positionMs ?: 0L
+                        }
 
-            if (listing.folders.isNotEmpty()) {
-                item(key = "folders_section") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ResumeCard(
+                            title = resumeTrack.title,
+                            folderName = resumeTrack.displayFolderName,
+                            positionMs = displayPos,
+                            durationMs = effectiveDur,
+                            isPlaying = isPlayingThis,
+                            label = if (currentFolderPath.isEmpty()) "继续播放" else "本目录上次听到",
+                            onClick = {
+                                if (playbackState.currentTrack?.relativePath == resumeTrack.relativePath) {
+                                    onTogglePlayPause()
+                                } else {
+                                    onPlayTrack(resumeTrack, listing.tracks)
+                                }
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                }
+
+                if (listing.folders.isNotEmpty()) {
+                    item(key = "folders_header") {
                         Text(
                             text = "文件夹（${listing.folders.size}）",
                             fontSize = 13.sp,
                             color = QpColors.TextSecondary,
-                            modifier = Modifier.padding(horizontal = 4.dp)
+                            modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp)
                         )
-                        SurfaceGroupCard {
-                            listing.folders.forEachIndexed { index, folder ->
-                                FolderRowItem(
-                                    folder = folder,
-                                    onClick = { onOpenFolder(folder.relativePath) },
-                                    onLongClick = {
+                    }
+
+                    itemsIndexed(
+                        items = listing.folders,
+                        key = { _, folder -> "item:${folder.relativePath}" }
+                    ) { index, folder ->
+                        val isFirst = index == 0
+                        val isLast = index == listing.folders.lastIndex
+                        val isSelected = folder.relativePath in selectedPaths
+
+                        GroupedRowShell(isFirst = isFirst, isLast = isLast, isSelected = isSelected) {
+                            FolderRowItem(
+                                folder = folder,
+                                isSelectionMode = isSelectionMode,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        selectedPaths = if (isSelected) {
+                                            selectedPaths - folder.relativePath
+                                        } else {
+                                            selectedPaths + folder.relativePath
+                                        }
+                                    } else {
+                                        onOpenFolder(folder.relativePath)
+                                    }
+                                },
+                                onLongClick = {
+                                    if (!isSelectionMode) {
                                         actionTarget = ItemActionTarget(
                                             relativePath = folder.relativePath,
                                             displayName = folder.name,
                                             isDirectory = true
                                         )
                                     }
-                                )
-                                if (index < listing.folders.lastIndex) {
-                                    HorizontalDivider(
-                                        color = QpColors.DividerStroke,
-                                        thickness = 0.8.dp,
-                                        modifier = Modifier.padding(horizontal = 16.dp)
-                                    )
                                 }
-                            }
+                            )
+                        }
+                        if (isLast) {
+                            Spacer(modifier = Modifier.height(16.dp))
                         }
                     }
                 }
-            }
 
-            if (listing.tracks.isNotEmpty()) {
-                item(key = "tracks_section") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (listing.tracks.isNotEmpty()) {
+                    item(key = "tracks_header") {
                         Text(
                             text = "当前目录音频（${listing.tracks.size}）",
                             fontSize = 13.sp,
                             color = QpColors.TextSecondary,
-                            modifier = Modifier.padding(horizontal = 4.dp)
+                            modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp)
                         )
-                        SurfaceGroupCard {
-                            listing.tracks.forEachIndexed { index, track ->
-                                val isCurrent = playbackState.currentTrack?.relativePath == track.relativePath
-                                val prog = progressState.tracks[track.relativePath]
-                                val durMs = cachedDurations[track.relativePath]
-                                    ?: track.durationMs
-                                    ?: prog?.durationMs
-                                    ?: 0L
-                                val posMs = if (isCurrent) playbackState.currentPositionMs else (prog?.positionMs ?: 0L)
+                    }
 
-                                TrackRowItem(
-                                    track = track,
-                                    progress = prog,
-                                    positionMs = posMs,
-                                    durationMs = durMs,
-                                    isCurrent = isCurrent,
-                                    onClick = {
-                                        if (isCurrent) {
-                                            onTogglePlayPause()
+                    itemsIndexed(
+                        items = listing.tracks,
+                        key = { _, track -> "item:${track.relativePath}" }
+                    ) { index, track ->
+                        val isFirst = index == 0
+                        val isLast = index == listing.tracks.lastIndex
+                        val isSelected = track.relativePath in selectedPaths
+                        val isCurrent = playbackState.currentTrack?.relativePath == track.relativePath
+                        val prog = progressState.tracks[track.relativePath]
+                        val durMs = cachedDurations[track.relativePath]
+                            ?: track.durationMs
+                            ?: prog?.durationMs
+                            ?: 0L
+                        val posMs = if (isCurrent) playbackState.currentPositionMs else (prog?.positionMs ?: 0L)
+
+                        GroupedRowShell(isFirst = isFirst, isLast = isLast, isSelected = isSelected) {
+                            TrackRowItem(
+                                track = track,
+                                progress = prog,
+                                positionMs = posMs,
+                                durationMs = durMs,
+                                isCurrent = isCurrent,
+                                isSelectionMode = isSelectionMode,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        selectedPaths = if (isSelected) {
+                                            selectedPaths - track.relativePath
                                         } else {
-                                            onPlayTrack(track, listing.tracks)
+                                            selectedPaths + track.relativePath
                                         }
-                                    },
-                                    onLongClick = {
+                                    } else if (isCurrent) {
+                                        onTogglePlayPause()
+                                    } else {
+                                        onPlayTrack(track, listing.tracks)
+                                    }
+                                },
+                                onLongClick = {
+                                    if (!isSelectionMode) {
                                         actionTarget = ItemActionTarget(
                                             relativePath = track.relativePath,
                                             displayName = track.title,
@@ -367,30 +669,55 @@ fun LibraryPane(
                                             isCompleted = prog?.isCompleted == true
                                         )
                                     }
-                                )
-                                if (index < listing.tracks.lastIndex) {
-                                    HorizontalDivider(
-                                        color = QpColors.DividerStroke,
-                                        thickness = 0.8.dp,
-                                        modifier = Modifier.padding(horizontal = 16.dp)
-                                    )
                                 }
-                            }
+                            )
                         }
                     }
                 }
-            }
 
-            if (listing.folders.isEmpty() && listing.tracks.isEmpty()) {
-                item(key = "empty_state") {
-                    EmptyLibraryCard(
-                        onOpenWiFiTransfer = onOpenWiFiTransfer,
-                        onImportAudioFiles = onImportAudioFiles,
-                        onImportFolderTree = onImportFolderTree
-                    )
+                if (listing.folders.isEmpty() && listing.tracks.isEmpty()) {
+                    item(key = "empty_state") {
+                        EmptyLibraryCard(
+                            onOpenWiFiTransfer = onOpenWiFiTransfer,
+                            onImportAudioFiles = onImportAudioFiles,
+                            onImportFolderTree = onImportFolderTree
+                        )
+                    }
                 }
             }
         }
+    }
+
+    if (showBatchDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showBatchDeleteConfirm = false },
+            containerColor = QpColors.SurfaceIvory,
+            title = {
+                Text("确认批量删除", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text("确定要删除已选中的 ${selectedPaths.size} 个项目吗？（如果选中了文件夹，文件夹内所有音频将一并删除且不可恢复）")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val toDelete = selectedPaths.toList()
+                        showBatchDeleteConfirm = false
+                        selectedPaths = emptySet()
+                        onSelectionModeChange(false)
+                        onDeleteItems(toDelete)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = QpColors.StatusCancelRed)
+                ) {
+                    Text("确认删除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatchDeleteConfirm = false }) {
+                    Text("取消", color = QpColors.TextSecondary)
+                }
+            }
+        )
     }
 
     if (showNewFolderDialog) {
@@ -446,7 +773,17 @@ fun LibraryPane(
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            selectedPaths = setOf(target.relativePath)
+                            onSelectionModeChange(true)
+                            actionTarget = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("进入批量选择", color = QpColors.AccentInkBlue, modifier = Modifier.fillMaxWidth())
+                    }
                     if (!target.isDirectory) {
                         val trackObj = listing.tracks.firstOrNull { it.relativePath == target.relativePath }
                         if (trackObj != null) {
@@ -537,20 +874,176 @@ fun LibraryPane(
 }
 
 @Composable
-private fun SurfaceGroupCard(content: @Composable () -> Unit) {
+private fun SelectionTopBar(
+    selectedCount: Int,
+    allSelected: Boolean,
+    onCancel: () -> Unit,
+    onToggleSelectAll: () -> Unit,
+    onDeleteClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onCancel) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "退出批量选择",
+                tint = QpColors.TextPrimary
+            )
+        }
+        Text(
+            text = "已选 $selectedCount 项",
+            fontFamily = FontFamily.Serif,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.Bold,
+            color = QpColors.TextPrimary,
+            modifier = Modifier.weight(1f)
+        )
+        TextButton(onClick = onToggleSelectAll) {
+            Text(
+                text = if (allSelected) "取消全选" else "全选",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = QpColors.AccentInkBlue
+            )
+        }
+        Spacer(modifier = Modifier.width(4.dp))
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(
+                    if (selectedCount > 0) QpColors.StatusCancelRed else QpColors.ProgressTrack
+                )
+                .clickable(enabled = selectedCount > 0, onClick = onDeleteClick)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.DeleteSweep,
+                contentDescription = null,
+                tint = QpColors.SurfaceIvory,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = "删除",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = QpColors.SurfaceIvory
+            )
+        }
+    }
+}
+
+@Composable
+private fun GroupedRowShell(
+    isFirst: Boolean,
+    isLast: Boolean,
+    isSelected: Boolean,
+    content: @Composable () -> Unit
+) {
+    val shape = RoundedCornerShape(
+        topStart = if (isFirst) 18.dp else 0.dp,
+        topEnd = if (isFirst) 18.dp else 0.dp,
+        bottomStart = if (isLast) 18.dp else 0.dp,
+        bottomEnd = if (isLast) 18.dp else 0.dp
+    )
+    val bg = if (isSelected) QpColors.AccentInkBlueTint else QpColors.SurfaceIvory
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = 2.dp,
-                shape = RoundedCornerShape(18.dp),
-                ambientColor = QpColors.TextPrimary.copy(alpha = 0.05f)
-            )
-            .clip(RoundedCornerShape(18.dp))
-            .background(QpColors.SurfaceIvory)
-            .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(18.dp))
+            .clip(shape)
+            .background(bg)
+            .drawBehind {
+                val strokePx = 1.dp.toPx()
+                val w = size.width
+                val h = size.height
+                val topR = if (isFirst) 18.dp.toPx() else 0f
+                val botR = if (isLast) 18.dp.toPx() else 0f
+                val half = strokePx / 2f
+
+                // Left & right borders
+                drawLine(QpColors.DividerStroke, Offset(half, topR), Offset(half, h - botR), strokePx)
+                drawLine(QpColors.DividerStroke, Offset(w - half, topR), Offset(w - half, h - botR), strokePx)
+
+                if (isFirst) {
+                    val path = Path().apply {
+                        moveTo(half, topR)
+                        arcTo(
+                            rect = androidx.compose.ui.geometry.Rect(half, half, topR * 2f, topR * 2f),
+                            startAngleDegrees = 180f,
+                            sweepAngleDegrees = 90f,
+                            forceMoveTo = false
+                        )
+                        lineTo(w - topR, half)
+                        arcTo(
+                            rect = androidx.compose.ui.geometry.Rect(w - topR * 2f, half, w - half, topR * 2f),
+                            startAngleDegrees = 270f,
+                            sweepAngleDegrees = 90f,
+                            forceMoveTo = false
+                        )
+                    }
+                    drawPath(path, color = QpColors.DividerStroke, style = Stroke(width = strokePx))
+                }
+
+                if (isLast) {
+                    val path = Path().apply {
+                        moveTo(w - half, h - botR)
+                        arcTo(
+                            rect = androidx.compose.ui.geometry.Rect(w - botR * 2f, h - botR * 2f, w - half, h - half),
+                            startAngleDegrees = 0f,
+                            sweepAngleDegrees = 90f,
+                            forceMoveTo = false
+                        )
+                        lineTo(botR, h - half)
+                        arcTo(
+                            rect = androidx.compose.ui.geometry.Rect(half, h - botR * 2f, botR * 2f, h - half),
+                            startAngleDegrees = 90f,
+                            sweepAngleDegrees = 90f,
+                            forceMoveTo = false
+                        )
+                    }
+                    drawPath(path, color = QpColors.DividerStroke, style = Stroke(width = strokePx))
+                }
+            }
     ) {
         content()
+        if (!isLast) {
+            HorizontalDivider(
+                color = QpColors.DividerStroke,
+                thickness = 0.8.dp,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelectionCheckCircle(selected: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .clip(CircleShape)
+            .background(if (selected) QpColors.AccentInkBlue else QpColors.SurfaceIvory)
+            .border(
+                width = 1.6.dp,
+                color = if (selected) QpColors.AccentInkBlue else QpColors.TextSecondary.copy(alpha = 0.55f),
+                shape = CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "已选",
+                tint = QpColors.SurfaceIvory,
+                modifier = Modifier.size(14.dp)
+            )
+        }
     }
 }
 
@@ -667,6 +1160,8 @@ private fun ResumeCard(
 @Composable
 private fun FolderRowItem(
     folder: LibraryFolder,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -677,6 +1172,11 @@ private fun FolderRowItem(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (isSelectionMode) {
+            SelectionCheckCircle(selected = isSelected)
+            Spacer(modifier = Modifier.width(14.dp))
+        }
+
         Icon(
             imageVector = Icons.Outlined.Folder,
             contentDescription = null,
@@ -711,12 +1211,14 @@ private fun FolderRowItem(
                 maxLines = 1
             )
         }
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = QpColors.TextSecondary.copy(alpha = 0.7f),
-            modifier = Modifier.size(20.dp)
-        )
+        if (!isSelectionMode) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = QpColors.TextSecondary.copy(alpha = 0.7f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 
@@ -728,6 +1230,8 @@ private fun TrackRowItem(
     positionMs: Long,
     durationMs: Long,
     isCurrent: Boolean,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -741,6 +1245,11 @@ private fun TrackRowItem(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (isSelectionMode) {
+            SelectionCheckCircle(selected = isSelected)
+            Spacer(modifier = Modifier.width(14.dp))
+        }
+
         if (isCurrent) {
             WaveformIcon(
                 modifier = Modifier
@@ -801,7 +1310,7 @@ private fun TrackRowItem(
             }
         }
 
-        if (isCompleted && !isCurrent) {
+        if (isCompleted && !isCurrent && !isSelectionMode) {
             Spacer(modifier = Modifier.width(10.dp))
             Icon(
                 imageVector = Icons.Rounded.Check,

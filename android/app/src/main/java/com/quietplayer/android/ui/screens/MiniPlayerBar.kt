@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
@@ -137,6 +138,30 @@ fun MiniPlayerBar(
                     }
 
                     SleepTimerMode.Off -> Unit
+                }
+
+                if (playbackState.isSleepLocked && !playbackState.isPlaying) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(QpColors.AccentAmberTint)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = QpColors.AccentAmberGold,
+                            modifier = Modifier.size(10.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "已锁定",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = QpColors.AccentAmberGold
+                        )
+                    }
                 }
             }
         }

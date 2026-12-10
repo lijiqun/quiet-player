@@ -204,6 +204,46 @@ class LibraryRepository(
         return Result.success(Unit)
     }
 
+    fun deleteItems(relativePaths: Collection<String>): Int {
+        val normalized = relativePaths
+            .map { normalizeRelativePath(it) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sortedBy { it.length }
+
+        // Skip children whose ancestor directory is already selected for deletion
+        val effectivePaths = mutableListOf<String>()
+        for (path in normalized) {
+            val hasAncestor = effectivePaths.any { parent -> path.startsWith("$parent/") }
+            if (!hasAncestor) {
+                effectivePaths.add(path)
+            }
+        }
+
+        var deletedCount = 0
+        for (clean in effectivePaths) {
+            val target = resolveSafeFile(clean) ?: continue
+            if (!target.exists()) continue
+            val isDir = target.isDirectory
+            if (target.deleteRecursively()) {
+                deletedCount++
+                if (isDir) {
+                    val prefix = "$clean/"
+                    durationCache.keys.filter { it.startsWith(prefix) }.forEach { durationCache.remove(it) }
+                } else {
+                    durationCache.remove(clean)
+                }
+                progressStore.handleDelete(clean, isDir)
+            }
+        }
+
+        if (deletedCount > 0) {
+            _cachedDurations.value = durationCache.toMap()
+            notifyChanged()
+        }
+        return deletedCount
+    }
+
     fun renameItem(relativePath: String, newName: String): Result<String> {
         val clean = normalizeRelativePath(relativePath)
         if (clean.isEmpty()) return Result.failure(IllegalArgumentException("目标路径不合法"))

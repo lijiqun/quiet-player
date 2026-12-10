@@ -129,6 +129,7 @@ data class PlaybackUiState(
     val playbackRate: Float = 1.0f,
     val sleepTimerMode: SleepTimerMode = SleepTimerMode.Off,
     val sleepRemainingSeconds: Int = 0,
+    val isSleepLocked: Boolean = false,
     val statusBanner: String? = null
 ) {
     val canPlayPrevious: Boolean

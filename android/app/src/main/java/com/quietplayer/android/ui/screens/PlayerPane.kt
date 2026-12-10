@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -33,23 +36,25 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -280,23 +285,19 @@ fun PlayerPane(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Slider & Time Labels
-            Slider(
+            // Custom Circle-Thumb Slider & Time Labels
+            QpCircleSlider(
                 value = currentRatio,
+                isDragging = isDragging,
                 onValueChange = { newVal ->
                     isDragging = true
                     dragRatio = newVal
                 },
-                onValueChangeFinished = {
-                    val targetMs = (dragRatio * totalMs).toLong()
+                onValueChangeFinished = { finalVal ->
+                    val targetMs = (finalVal * totalMs).toLong()
                     isDragging = false
                     onSeekTo(targetMs)
                 },
-                colors = SliderDefaults.colors(
-                    thumbColor = QpColors.AccentInkBlue,
-                    activeTrackColor = QpColors.AccentInkBlue,
-                    inactiveTrackColor = QpColors.ProgressTrack
-                ),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -349,20 +350,40 @@ fun PlayerPane(
                     SkipSecondsIcon(isForward = false, label = "15")
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(68.dp)
-                        .clip(CircleShape)
-                        .background(QpColors.AccentInkBlue)
-                        .clickable(onClick = onTogglePlayPause),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (playbackState.isPlaying) "暂停" else "播放",
-                        tint = QpColors.SurfaceIvory,
-                        modifier = Modifier.size(36.dp)
-                    )
+                Box(modifier = Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(CircleShape)
+                            .background(QpColors.AccentInkBlue)
+                            .clickable(onClick = onTogglePlayPause),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (playbackState.isPlaying) "暂停" else "播放",
+                            tint = QpColors.SurfaceIvory,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                    if (playbackState.isSleepLocked && !playbackState.isPlaying) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(QpColors.AccentAmberGold)
+                                .border(2.dp, QpColors.BgParchment, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = "需要系统解锁",
+                                tint = QpColors.SurfaceIvory,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
                 }
 
                 Box(
@@ -577,5 +598,109 @@ private fun SkipSecondsIcon(isForward: Boolean, label: String) {
             color = QpColors.AccentInkBlue,
             modifier = Modifier.padding(top = 2.dp)
         )
+    }
+}
+
+@Composable
+private fun QpCircleSlider(
+    value: Float,
+    isDragging: Boolean,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val clampedValue = value.coerceIn(0f, 1f)
+    var widthPx by remember { mutableFloatStateOf(1f) }
+    var latestDragValue by remember { mutableFloatStateOf(clampedValue) }
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
+
+    fun ratioForX(x: Float, width: Float): Float {
+        if (width <= 1f) return 0f
+        return (x / width).coerceIn(0f, 1f)
+    }
+
+    Box(
+        modifier = modifier
+            .height(34.dp)
+            .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val target = ratioForX(offset.x, widthPx)
+                    latestDragValue = target
+                    currentOnValueChange(target)
+                    currentOnFinished(target)
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        val target = ratioForX(offset.x, widthPx)
+                        latestDragValue = target
+                        currentOnValueChange(target)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val target = ratioForX(change.position.x, widthPx)
+                        latestDragValue = target
+                        currentOnValueChange(target)
+                    },
+                    onDragEnd = {
+                        currentOnFinished(latestDragValue)
+                    },
+                    onDragCancel = {
+                        currentOnFinished(latestDragValue)
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val trackHeight = 4.dp.toPx()
+            val thumbRadius = if (isDragging) 9.5.dp.toPx() else 7.5.dp.toPx()
+            val usableWidth = (size.width - thumbRadius * 2f).coerceAtLeast(1f)
+            val centerY = size.height / 2f
+            val thumbX = thumbRadius + usableWidth * clampedValue
+
+            // Inactive track
+            drawRoundRect(
+                color = QpColors.ProgressTrack,
+                topLeft = Offset(thumbRadius, centerY - trackHeight / 2f),
+                size = Size(usableWidth, trackHeight),
+                cornerRadius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+            )
+
+            // Active track
+            val activeW = (thumbX - thumbRadius).coerceAtLeast(0f)
+            if (activeW > 0f) {
+                drawRoundRect(
+                    color = QpColors.AccentInkBlue,
+                    topLeft = Offset(thumbRadius, centerY - trackHeight / 2f),
+                    size = Size(activeW, trackHeight),
+                    cornerRadius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+                )
+            }
+
+            // Halo when dragging
+            if (isDragging) {
+                drawCircle(
+                    color = QpColors.AccentInkBlue.copy(alpha = 0.18f),
+                    radius = thumbRadius + 6.dp.toPx(),
+                    center = Offset(thumbX, centerY)
+                )
+            }
+
+            // Subtle ivory outer ring + solid ink blue circle thumb
+            drawCircle(
+                color = QpColors.SurfaceIvory,
+                radius = thumbRadius + 2.dp.toPx(),
+                center = Offset(thumbX, centerY)
+            )
+            drawCircle(
+                color = QpColors.AccentInkBlue,
+                radius = thumbRadius,
+                center = Offset(thumbX, centerY)
+            )
+        }
     }
 }
