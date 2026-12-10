@@ -1,44 +1,55 @@
 # QuietPlayer（静听）项目规范
 
 ## 项目定位
-原生极简 iPad/iOS 本地音频播放器（SwiftUI + AVFoundation + Network），支持：
-- 局域网 Wi-Fi HTTP 无线传书（文件夹浏览/新建/删除、多文件与整文件夹流式上传）
-- 本地文件与多级文件夹导入、自然排序
-- 播放进度持久化与单集/目录/全局续播
-- 倍速播放（切集保留倍速）
-- 锁屏后台播放与控制中心联动
-- 睡眠定时：主推“播完 N 集自动停止”，辅以“按分钟倒计时淡出停止”
+原生极简 Android 本地有声书与长音频播放器（Kotlin + Jetpack Compose + Material 3 + AndroidX Media3 ExoPlayer），支持手机竖屏单栏与平板横屏双栏自适应布局：
+- **Wi-Fi 无线传书**：内置本地 HTTP 服务端（`ServerSocket`），同局域网浏览器可新建目录、批量/整文件夹流式上传，支持路径穿越校验与传输日志。
+- **本机导入与文件库管理**：支持多文件与 `SAF` 整文件夹树导入、新建目录、重命名、批量拖动多选删除与自然数字排序。
+- **文件夹内多属性排序**：按名称、修改时间、文件大小、音频时长支持正序/倒序，按目录独立持久化并同步作用于播放队列顺序。
+- **播放核心与续播**：单集进度/目录最近集/全局续播持久化、切集保留倍速（`0.5x`~`3.0x`）、快退 15 秒 / 快进 30 秒、圆点进度条拖动、通知栏与锁屏 `MediaSession` 播控联动。
+- **睡眠定时与防误触保护**：主推“播完 N 集自动停止并定位到下一集”，辅以“按分钟倒计时 2 秒淡出停止”；定时触发后开启系统锁屏/生物识别验证解锁，解锁弹窗中提示具体锁定原因。
+- **按年/月/日分类的收听日志**：倒序时间线自动记录每次收听与 10 分钟内续听合并，支持年/月/日三级筛选、本机文件跳转续播及单条/批量清理。
+- **GitHub 多设备无感同步**：通过 GitHub Contents REST API 同步收听日志与播放进度到用户私有仓库，支持路径优先 + 本机唯一文件名兜底匹配、配置码一键导出/导入、无感后台同步及首页「同步并退出」。
 
 ## 工程与构建约定
-- **零第三方依赖**：仅使用 Apple 系统框架（`SwiftUI`、`AVFoundation`、`MediaPlayer`、`Network`、`UniformTypeIdentifiers`）。
-- **XcodeGen 单 Target 管理**：工程配置唯一来源为 `project.yml`，切勿手改或提交 `.xcodeproj`。
-- **语言与系统兼容基线**：
-  - `SWIFT_VERSION: "5.0"`
-  - `IPHONEOS_DEPLOYMENT_TARGET: 16.0`（支持 iPhone 与 iPad，`TARGETED_DEVICE_FAMILY: "1,2"`）
-  - **严禁使用 iOS 17+ 专属 API**（如 `@Observable`、`ContentUnavailableView`、`.sensoryFeedback`、双参数 `.onChange(of:) { old, new in }`），统一使用 `ObservableObject` / `@Published` / `@StateObject` / `@ObservedObject` 与单参数 `.onChange(of:) { newValue in }`。
-- **云端编译**：通过 `.github/workflows/build-ipa.yml` 在 `macos-15` Runner 上编译无签名 `.ipa`（`CODE_SIGNING_ALLOWED=NO`），供 Sideloadly / SideStore 侧载安装。
+- **纯系统/AndroidX 核心依赖**：仅使用 Android SDK、`androidx.*`（Compose BOM `2024.11.00`、Media3 `1.5.0`、Biometric `1.1.0`、DocumentFile `1.0.1`、Fragment-ktx `1.8.5`）与 `kotlinx-coroutines`，不引入第三方网络框架或业务 SDK（GitHub API 与 Wi-Fi 传书分别使用 `HttpURLConnection` 与 `ServerSocket`）。
+- **兼容性基线**：
+  - `applicationId = "com.quietplayer.android"`
+  - `minSdk = 26`、`compileSdk = 35`、`targetSdk = 35`、`jvmTarget = "17"`
+  - 兼顾 HarmonyOS 3.0.0.165（API 29）、vivo Pad 与 Android 16 手机（系统解锁兼容 `BiometricPrompt` 与 API 29 `createConfirmDeviceCredentialIntent` 兜底）。
+- **暖纸书卷极简风 Design Tokens**：定义于 `android/app/src/main/res/values/colors.xml` 与 `Theme.kt`：
+  - 主背景 `#F7F3EB`（`BgParchment`）、象牙白表面 `#FFFDF9`（`SurfaceIvory`）、次级底色 `#EFE9DC`（`ContainerLinen`）、描边 `#E5DDD0`（`DividerStroke`）、进度底轨 `#DFD6C7`（`ProgressTrack`）
+  - 主文字 `#1E2430`（`TextPrimary`）、次文字 `#687082`（`TextSecondary`）
+  - 深墨蓝 `#26467A`（`AccentInkBlue`）、琥珀暖金 `#C68B3C`（`AccentAmberGold`）、青苔绿 `#3E8E6E`（`StatusMossGreen`）、警示红 `#C24D4D`（`StatusCancelRed`）
+- **云端编译与固定自签名**：
+  - 通过 `.github/workflows/build-android-apk.yml` 在 `ubuntu-latest`（JDK 17 + Gradle `8.11.1`）执行 `gradle assembleRelease --no-daemon`。
+  - Release 签名由 GitHub Repository Secrets（`ANDROID_KEYSTORE_BASE64` 等）注入（本地备份于 `build/keystore/quietplayer-release.jks`，严禁提交到 Git），保证跨版本可直接覆盖安装。
+- **编码与安全红线**：
+  - **Kotlin 2.0 兼容性**：禁止在 inline lambda 内使用 `continue` / `break`（如 `.ifEmpty { continue }`），请用显式 `if (...) continue`。
+  - **密钥安全**：严禁在源码、示例或提交记录中写入真实 GitHub Token 或 Keystore 密码。
+  - **`docs/` 与 `build/` 不入 Git**：本地文档与安装包产物统一保留在 `.gitignore` 规则外，不得提交进版本库。
 
 ## 目录结构
-- `project.yml`：XcodeGen 工程配置
-- `.github/workflows/build-ipa.yml`：GitHub Actions 自动构建脚本
-- `Sources/QuietPlayerApp.swift`：应用入口与全局依赖注入
-- `Sources/Models/`：数据模型与格式化工具
-- `Sources/Services/`：进度持久化、文件库管理、音频播放器、HTTP 传书服务器及内嵌网页
-- `Sources/Views/`：SwiftUI 界面组件
-- `Sources/Assets.xcassets/`：图标与强调色资源
-- `Sources/Info.plist`：后台音频、文件共享与局域网权限声明
-- `android/`：Android 原生端工程（Kotlin + Jetpack Compose + Material 3 + AndroidX Media3 ExoPlayer，支持手机单栏与平板横屏双栏）
-- `.github/workflows/build-android-apk.yml`：GitHub Actions 自动构建 Android Release `.apk`
-
-## Android 子工程约定
-- **兼容性基线**：`minSdk = 26`、`compileSdk = 35`、`targetSdk = 35`（兼顾 HarmonyOS 3.0 API 29、vivo Pad 与 Android 16 手机）。
-- **暖纸书卷极简风 Design Tokens**：主背景 `#F7F3EB`、象牙白表面 `#FFFDF9`、次级底色 `#EFE9DC`、描边 `#E5DDD0`、主文字 `#1E2430`、次文字 `#687082`、深墨蓝 `#26467A`、琥珀暖金 `#C68B3C`、青苔绿 `#3E8E6E`（定义于 `android/app/src/main/res/values/colors.xml` 与 `Theme.kt`）。
-- **后台锁屏播放**：通过 `PlaybackService : MediaSessionService` 托管前台媒体服务，切集保留倍速、支持按集数自动停止与按分钟淡出停止。
-- **固定自签名**：Release 签名由 GitHub Repository Secrets 注入（本地备份于 `build/keystore/quietplayer-release.jks`，不入 Git），保证升级可直接覆盖安装。
+- `AGENTS.md` / `CLAUDE.md`：项目规范唯一真相源（`CLAUDE.md` 单行引用 `@AGENTS.md`）
+- `README.md`：GitHub 仓库主页说明
+- `.github/workflows/build-android-apk.yml`：Android Release APK 自动构建流水线
+- `android/app/build.gradle.kts`：应用依赖与版本号配置
+- `android/app/src/main/AndroidManifest.xml`：权限声明、`MainActivity` 与 `PlaybackService` 注册
+- `android/app/src/main/java/com/quietplayer/android/`：
+  - `QuietPlayerApplication.kt`：应用入口与全局依赖图（Store / Repository / PlaybackEngine / WiFiTransferServer / GitHubSyncManager）
+  - `MainActivity.kt`：响应式根布局（手机单栏 / 平板双栏）、系统解锁鉴权与「同步并退出」调度
+  - `model/AudioModels.kt`：音频、进度、排序、睡眠定时、收听日志与 GitHub 同步数据模型及格式化工具
+  - `data/ProgressStore.kt`：播放进度、倍速、默认定时集数、睡眠锁定、目录排序与跨设备进度合并持久化
+  - `data/ListeningLogStore.kt`：按时间倒序的收听日志持久化（10 分钟同曲合并、设备标识与远端按 ID 合并）
+  - `data/LibraryRepository.kt`：本地音频目录管理、SAF/多文件导入、时长异步提取、自然与多属性排序、路径+唯一文件名索引
+  - `player/PlaybackEngine.kt` & `PlaybackService.kt`：ExoPlayer 封装、进度保存、睡眠定时（按集/按分钟）、节点自动同步与后台媒体服务
+  - `sync/GitHubSyncManager.kt`：GitHub Contents API 双向同步引擎、无感后台超时隔离、并发冲突重试与多设备配置码导入导出
+  - `wifi/WiFiTransferServer.kt` & `WebUploadPage.kt`：局域网 HTTP 无线传书服务端与内置流式上传网页
+  - `ui/theme/Theme.kt` & `ui/components/ArtworkAndIcons.kt`：暖纸书卷配色、字体排版与自定义矢量图标组件
+  - `ui/screens/`：`LibraryPane.kt`、`PlayerPane.kt`、`MiniPlayerBar.kt`、`PlayerSheets.kt`、`ListeningLogScreen.kt`、`GitHubSyncScreen.kt`、`WiFiTransferScreen.kt`
 
 ## 版本号递增规范（强制执行）
-每次修改代码并重新构建安装包时，**必须同步递增**语义化版本号（`MAJOR.MINOR.PATCH`）与整数构建号（Android `versionCode` / iOS `CURRENT_PROJECT_VERSION`），严禁复用旧版本号：
+每次修改代码并重新构建安装包时，**必须同步递增** `android/app/build.gradle.kts` 中的语义化版本号（`versionName = "MAJOR.MINOR.PATCH"`）与整数构建号（`versionCode`），严禁复用旧版本号：
 - **MAJOR（主版本号，如 `1.x.x → 2.0.0`）**：架构重构、不兼容的本地数据变更或产品大改版。
-- **MINOR（次版本号，如 `1.0.0 → 1.1.0`）**：新增独立功能模块或多项核心体验升级（例如批量删除、系统解锁校验、播放器核心交互新增等）。
+- **MINOR（次版本号，如 `1.0.0 → 1.1.0`）**：新增独立功能模块或多项核心体验升级。
 - **PATCH（修订号，如 `1.1.0 → 1.1.1`）**：Bug 修复、UI 细节微调、文案或性能优化。
-- **产物命名**：Android 构建出的 APK 自动命名为 `QuietPlayer-v<versionName>.apk`。
+- **产物命名**：构建出的 APK 自动命名为 `QuietPlayer-v<versionName>.apk`。

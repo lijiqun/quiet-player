@@ -1,27 +1,16 @@
-# Local docs (per workspace policy)
+# Local docs & build outputs (per workspace policy)
 docs/
-
-# macOS & Xcode
-.DS_Store
-*.xcodeproj
-*.xcworkspace
-xcuserdata/
-DerivedData/
 build/
-*.ipa
-*.xcarchive
-*.dSYM
-*.dSYM.zip
 
-# SwiftPM
-.swiftpm/
-Package.resolved
-
-# Android & Keystore
+# Keystores & APK artifacts
 *.jks
 *.keystore
+*.apk
+
+# Android / Gradle / IDE
 android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
 android/.idea/
+.DS_Store
