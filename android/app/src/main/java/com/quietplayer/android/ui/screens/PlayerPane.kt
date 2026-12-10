@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -69,6 +70,7 @@ import com.quietplayer.android.model.formatRateLabel
 import com.quietplayer.android.ui.components.BookCoverArtwork
 import com.quietplayer.android.ui.components.CrescentMoonIcon
 import com.quietplayer.android.ui.theme.QpColors
+import kotlin.math.abs
 
 @Composable
 fun PlayerPane(
@@ -412,102 +414,67 @@ fun PlayerPane(
 
             Spacer(modifier = Modifier.height(22.dp))
 
-            // 3 Bottom Action Capsules
+            // 3 Unified Bottom Action Icon Cards
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                ActionCapsuleCard(
+                val speedActive = abs(playbackState.playbackRate - 1.0f) >= 0.02f
+                ActionIconCard(
                     modifier = Modifier.weight(1f),
-                    isHighlighted = false,
+                    isHighlighted = speedActive,
+                    label = formatRateLabel(playbackState.playbackRate),
+                    labelColor = if (speedActive) QpColors.AccentInkBlue else QpColors.TextSecondary,
                     onClick = onOpenSpeedSheet
                 ) {
-                    Text(
-                        text = formatRateLabel(playbackState.playbackRate),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = QpColors.TextPrimary
-                    )
-                    Text(
-                        text = "倍速",
-                        fontSize = 12.sp,
-                        color = QpColors.TextSecondary
+                    Icon(
+                        imageVector = Icons.Rounded.Speed,
+                        contentDescription = "倍速",
+                        tint = if (speedActive) QpColors.AccentInkBlue else QpColors.TextPrimary,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
                 val sleepActive = playbackState.sleepTimerMode.isActive
-                ActionCapsuleCard(
+                val sleepLabel = when (val mode = playbackState.sleepTimerMode) {
+                    SleepTimerMode.Off -> "定时"
+                    is SleepTimerMode.AfterEpisodes -> "剩 ${mode.remaining} 集"
+                    is SleepTimerMode.AfterMinutes -> formatCountdownSeconds(playbackState.sleepRemainingSeconds)
+                }
+                ActionIconCard(
                     modifier = Modifier.weight(1f),
                     isHighlighted = sleepActive,
+                    label = sleepLabel,
+                    labelColor = if (sleepActive) QpColors.AccentInkBlue else QpColors.TextSecondary,
                     onClick = onOpenSleepSheet
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        when (val mode = playbackState.sleepTimerMode) {
-                            SleepTimerMode.Off -> {
-                                CrescentMoonIcon(
-                                    modifier = Modifier.size(14.dp),
-                                    color = QpColors.AccentAmberGold
-                                )
-                                Text(
-                                    text = "未开启",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = QpColors.TextPrimary
-                                )
-                            }
-                            is SleepTimerMode.AfterEpisodes -> {
-                                CrescentMoonIcon(
-                                    modifier = Modifier.size(14.dp),
-                                    color = QpColors.AccentAmberGold
-                                )
-                                Text(
-                                    text = "剩 ${mode.remaining} 集",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = QpColors.AccentInkBlue
-                                )
-                            }
-                            is SleepTimerMode.AfterMinutes -> {
-                                Icon(
-                                    imageVector = Icons.Rounded.Timelapse,
-                                    contentDescription = null,
-                                    tint = QpColors.AccentInkBlue,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = formatCountdownSeconds(playbackState.sleepRemainingSeconds),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = QpColors.AccentInkBlue
-                                )
-                            }
-                        }
+                    if (playbackState.sleepTimerMode is SleepTimerMode.AfterMinutes) {
+                        Icon(
+                            imageVector = Icons.Rounded.Timelapse,
+                            contentDescription = "睡眠定时",
+                            tint = QpColors.AccentInkBlue,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    } else {
+                        CrescentMoonIcon(
+                            modifier = Modifier.size(20.dp),
+                            color = if (sleepActive) QpColors.AccentAmberGold else QpColors.TextPrimary
+                        )
                     }
-                    Text(
-                        text = "睡眠定时",
-                        fontSize = 12.sp,
-                        color = if (sleepActive) QpColors.AccentInkBlue else QpColors.TextSecondary
-                    )
                 }
 
-                ActionCapsuleCard(
+                ActionIconCard(
                     modifier = Modifier.weight(1f),
                     isHighlighted = false,
+                    label = "目录",
+                    labelColor = QpColors.TextSecondary,
                     onClick = onOpenQueueSheet
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                        contentDescription = null,
+                        contentDescription = "目录",
                         tint = QpColors.TextPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "目录队列",
-                        fontSize = 12.sp,
-                        color = QpColors.TextSecondary
+                        modifier = Modifier.size(23.dp)
                     )
                 }
             }
@@ -519,11 +486,13 @@ fun PlayerPane(
 }
 
 @Composable
-private fun ActionCapsuleCard(
+private fun ActionIconCard(
     modifier: Modifier = Modifier,
     isHighlighted: Boolean,
+    label: String,
+    labelColor: androidx.compose.ui.graphics.Color,
     onClick: () -> Unit,
-    content: @Composable () -> Unit
+    iconContent: @Composable () -> Unit
 ) {
     val bg = if (isHighlighted) QpColors.AccentInkBlueTint else QpColors.SurfaceIvory
     val borderColor = if (isHighlighted) QpColors.AccentInkBlue else QpColors.DividerStroke
@@ -531,15 +500,30 @@ private fun ActionCapsuleCard(
 
     Column(
         modifier = modifier
+            .height(64.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .border(borderWidth, borderColor, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 11.dp, horizontal = 8.dp),
+            .padding(horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.Center
     ) {
-        content()
+        Box(
+            modifier = Modifier.size(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            iconContent()
+        }
+        Spacer(modifier = Modifier.height(5.dp))
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (isHighlighted) FontWeight.SemiBold else FontWeight.Medium,
+            color = labelColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
