@@ -48,6 +48,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.quietplayer.android.model.AudioTrack
 import com.quietplayer.android.model.FolderSortOption
+import com.quietplayer.android.ui.screens.GitHubSyncScreen
 import com.quietplayer.android.ui.screens.LibraryPane
 import com.quietplayer.android.ui.screens.ListeningLogScreen
 import com.quietplayer.android.ui.screens.MiniPlayerBar
@@ -118,6 +119,10 @@ class MainActivity : FragmentActivity() {
         app.playbackEngine.saveProgressNow(immediate = true)
         app.progressStore.flush()
         app.listeningLogStore.flush()
+        app.gitHubSyncManager.triggerAutoSync {
+            app.playbackEngine.syncFromUpdatedProgress()
+            app.libraryRepository.notifyChanged()
+        }
     }
 
     private fun authenticateWithSystemLock(
@@ -212,6 +217,7 @@ private fun QuietPlayerRoot(
     val playbackState by app.playbackEngine.uiState.collectAsStateWithLifecycle()
     val serverState by app.wifiTransferServer.state.collectAsStateWithLifecycle()
     val listeningLogs by app.listeningLogStore.logs.collectAsStateWithLifecycle()
+    val syncUiState by app.gitHubSyncManager.uiState.collectAsStateWithLifecycle()
     val appVersionName = remember(app) {
         try {
             app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
@@ -225,6 +231,7 @@ private fun QuietPlayerRoot(
     var showMobilePlayer by rememberSaveable { mutableStateOf(false) }
     var showWiFiTransfer by rememberSaveable { mutableStateOf(false) }
     var showListeningLog by rememberSaveable { mutableStateOf(false) }
+    var showGitHubSync by rememberSaveable { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
@@ -272,6 +279,10 @@ private fun QuietPlayerRoot(
             if (!granted) {
                 notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
+        }
+        app.gitHubSyncManager.triggerAutoSync {
+            app.playbackEngine.syncFromUpdatedProgress()
+            app.libraryRepository.notifyChanged()
         }
     }
 
@@ -330,10 +341,11 @@ private fun QuietPlayerRoot(
     }
 
     BackHandler(
-        enabled = isSelectionMode || showListeningLog || showWiFiTransfer || showMobilePlayer || currentFolderPath.isNotEmpty()
+        enabled = isSelectionMode || showGitHubSync || showListeningLog || showWiFiTransfer || showMobilePlayer || currentFolderPath.isNotEmpty()
     ) {
         when {
             isSelectionMode -> isSelectionMode = false
+            showGitHubSync -> showGitHubSync = false
             showListeningLog -> showListeningLog = false
             showWiFiTransfer -> showWiFiTransfer = false
             showMobilePlayer -> showMobilePlayer = false
@@ -349,12 +361,50 @@ private fun QuietPlayerRoot(
             .background(QpColors.BgParchment)
             .systemBarsPadding()
     ) {
-        if (showListeningLog) {
+        if (showGitHubSync) {
+            GitHubSyncScreen(
+                syncUiState = syncUiState,
+                onSaveConfig = { app.gitHubSyncManager.saveConfig(it) },
+                onTestConnection = {
+                    scope.launch {
+                        val res = app.gitHubSyncManager.testConnection()
+                        res.fold(
+                            onSuccess = { msg -> snackbarHostState.showSnackbar(msg) },
+                            onFailure = { err -> snackbarHostState.showSnackbar(err.message ?: "连接失败") }
+                        )
+                    }
+                },
+                onSyncNow = {
+                    scope.launch {
+                        val res = app.gitHubSyncManager.syncNow(manual = true) {
+                            app.playbackEngine.syncFromUpdatedProgress()
+                            app.libraryRepository.notifyChanged()
+                        }
+                        res.fold(
+                            onSuccess = { msg -> snackbarHostState.showSnackbar(msg) },
+                            onFailure = { err -> snackbarHostState.showSnackbar(err.message ?: "同步失败") }
+                        )
+                    }
+                },
+                onExportConfigCode = { app.gitHubSyncManager.exportConfigCode() },
+                onImportConfigCode = { app.gitHubSyncManager.importConfigCode(it) },
+                onShowMessage = { msg ->
+                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                },
+                onBack = { showGitHubSync = false }
+            )
+        } else if (showListeningLog) {
+            val resolvedCache = remember(libraryVersion) { mutableMapOf<String, Boolean>() }
             ListeningLogScreen(
                 logs = listeningLogs,
-                trackExists = { relPath -> app.libraryRepository.trackAt(relPath) != null },
+                syncUiState = syncUiState,
+                trackExists = { relPath ->
+                    resolvedCache.getOrPut(relPath) {
+                        app.libraryRepository.resolveTrackPath(relPath) != null
+                    }
+                },
                 onResumeFromLog = { entry ->
-                    val targetTrack = app.libraryRepository.trackAt(entry.relativePath)
+                    val targetTrack = app.libraryRepository.findTrackForSync(entry.relativePath)
                     if (targetTrack != null) {
                         runWithUnlockGuard {
                             val siblings = app.libraryRepository.siblingTracks(targetTrack)
@@ -363,12 +413,25 @@ private fun QuietPlayerRoot(
                         }
                     } else {
                         scope.launch {
-                            snackbarHostState.showSnackbar("找不到该音频文件，可能已被删除")
+                            snackbarHostState.showSnackbar("本机无该音频文件：${entry.title}")
                         }
                     }
                 },
                 onDeleteLog = { id -> app.listeningLogStore.deleteLog(id) },
                 onClearAllLogs = { app.listeningLogStore.clearAll() },
+                onOpenGitHubSync = { showGitHubSync = true },
+                onQuickSyncNow = {
+                    scope.launch {
+                        val res = app.gitHubSyncManager.syncNow(manual = true) {
+                            app.playbackEngine.syncFromUpdatedProgress()
+                            app.libraryRepository.notifyChanged()
+                        }
+                        res.fold(
+                            onSuccess = { msg -> snackbarHostState.showSnackbar(msg) },
+                            onFailure = { err -> snackbarHostState.showSnackbar(err.message ?: "同步失败") }
+                        )
+                    }
+                },
                 onBack = { showListeningLog = false }
             )
         } else if (showWiFiTransfer) {
@@ -419,6 +482,7 @@ private fun QuietPlayerRoot(
                             },
                             onOpenWiFiTransfer = { showWiFiTransfer = true },
                             onOpenListeningLog = { showListeningLog = true },
+                            onOpenGitHubSync = { showGitHubSync = true },
                             onOpenSortSheet = { showSortSheet = true },
                             onCreateFolder = { name ->
                                 val res = app.libraryRepository.createFolder(name, currentFolderPath)
@@ -550,6 +614,7 @@ private fun QuietPlayerRoot(
                                 },
                                 onOpenWiFiTransfer = { showWiFiTransfer = true },
                                 onOpenListeningLog = { showListeningLog = true },
+                                onOpenGitHubSync = { showGitHubSync = true },
                                 onOpenSortSheet = { showSortSheet = true },
                                 onCreateFolder = { name ->
                                     val res = app.libraryRepository.createFolder(name, currentFolderPath)

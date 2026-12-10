@@ -23,6 +23,11 @@ class ListeningLogStore(context: Context) {
     val logs: StateFlow<List<ListeningLogEntry>> = _logs.asStateFlow()
 
     private var activeLogId: String? = null
+    private var deviceNameProvider: () -> String = { android.os.Build.MODEL.orEmpty().trim() }
+
+    fun setDeviceNameProvider(provider: () -> String) {
+        deviceNameProvider = provider
+    }
 
     fun recordStartOrContinue(track: AudioTrack, positionMs: Long, durationMs: Long) {
         synchronized(lock) {
@@ -37,13 +42,15 @@ class ListeningLogStore(context: Context) {
                 (activeLogId == top.id || (now - top.lastUpdatedAtMillis) <= sessionMergeWindowMs)
 
             if (shouldMergeWithTop && top != null) {
+                val devName = deviceNameProvider().trim()
                 val updated = top.copy(
                     title = track.title,
                     folderPath = track.folderPath,
                     folderName = track.displayFolderName,
                     lastUpdatedAtMillis = now,
                     positionMs = safePos,
-                    durationMs = if (safeDur > 0L) safeDur else top.durationMs
+                    durationMs = if (safeDur > 0L) safeDur else top.durationMs,
+                    deviceName = devName.ifEmpty { top.deviceName }
                 )
                 currentList[0] = updated
                 activeLogId = updated.id
@@ -57,7 +64,8 @@ class ListeningLogStore(context: Context) {
                     startedAtMillis = now,
                     lastUpdatedAtMillis = now,
                     positionMs = safePos,
-                    durationMs = safeDur
+                    durationMs = safeDur,
+                    deviceName = deviceNameProvider().trim()
                 )
                 currentList.add(0, newEntry)
                 activeLogId = newEntry.id
@@ -170,6 +178,54 @@ class ListeningLogStore(context: Context) {
         }
     }
 
+    fun exportEntries(): List<ListeningLogEntry> = _logs.value
+
+    fun mergeRemoteLogs(remoteLogs: List<ListeningLogEntry>): Int {
+        if (remoteLogs.isEmpty()) return 0
+        synchronized(lock) {
+            val byId = LinkedHashMap<String, ListeningLogEntry>()
+            for (local in _logs.value) {
+                byId[local.id] = local
+            }
+            var changedCount = 0
+            for (remote in remoteLogs) {
+                if (remote.id.isBlank() || remote.relativePath.isBlank()) continue
+                val existing = byId[remote.id]
+                if (existing == null) {
+                    byId[remote.id] = remote
+                    changedCount++
+                } else {
+                    val newer = if (remote.lastUpdatedAtMillis > existing.lastUpdatedAtMillis) {
+                        remote.copy(
+                            startedAtMillis = minOf(
+                                existing.startedAtMillis.takeIf { it > 0L } ?: remote.startedAtMillis,
+                                remote.startedAtMillis.takeIf { it > 0L } ?: existing.startedAtMillis
+                            ),
+                            durationMs = if (remote.durationMs > 0L) remote.durationMs else existing.durationMs,
+                            deviceName = remote.deviceName.ifBlank { existing.deviceName }
+                        )
+                    } else if (existing.deviceName.isBlank() && remote.deviceName.isNotBlank()) {
+                        existing.copy(deviceName = remote.deviceName)
+                    } else {
+                        existing
+                    }
+                    if (newer != existing) {
+                        byId[remote.id] = newer
+                        changedCount++
+                    }
+                }
+            }
+            if (changedCount > 0) {
+                val merged = byId.values
+                    .sortedByDescending { it.lastUpdatedAtMillis }
+                    .let { if (it.size > maxEntries) it.take(maxEntries) else it }
+                _logs.value = merged
+                saveLocked(merged, force = true)
+            }
+            return changedCount
+        }
+    }
+
     private fun loadInternal(): List<ListeningLogEntry> {
         if (!file.exists()) return emptyList()
         return try {
@@ -191,7 +247,8 @@ class ListeningLogStore(context: Context) {
                         startedAtMillis = obj.optLong("startedAtMillis", 0L),
                         lastUpdatedAtMillis = obj.optLong("lastUpdatedAtMillis", 0L),
                         positionMs = obj.optLong("positionMs", 0L),
-                        durationMs = obj.optLong("durationMs", 0L)
+                        durationMs = obj.optLong("durationMs", 0L),
+                        deviceName = obj.optString("deviceName", "")
                     )
                 )
             }
@@ -218,6 +275,9 @@ class ListeningLogStore(context: Context) {
                 obj.put("lastUpdatedAtMillis", entry.lastUpdatedAtMillis)
                 obj.put("positionMs", entry.positionMs)
                 obj.put("durationMs", entry.durationMs)
+                if (entry.deviceName.isNotBlank()) {
+                    obj.put("deviceName", entry.deviceName)
+                }
                 array.put(obj)
             }
             val tmp = File(file.parentFile, "listening_logs.json.tmp")

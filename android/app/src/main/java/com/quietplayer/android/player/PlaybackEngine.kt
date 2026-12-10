@@ -159,7 +159,41 @@ class PlaybackEngine(
         val lastPath = progressStore.lastPlayedPath() ?: return
         val track = libraryRepository.trackAt(lastPath) ?: return
         val siblings = libraryRepository.siblingTracks(track)
-        prepareQueueAndLoad(track, siblings, shouldAutoPlay = false)
+        prepareQueueAndLoad(track, siblings, shouldAutoPlay = false, savePrevious = false)
+    }
+
+    fun syncFromUpdatedProgress() {
+        scope.launch {
+            if (exoPlayer.isPlaying) return@launch
+            val current = _uiState.value.currentTrack
+            if (current == null) {
+                restoreLastPlayedIfAvailable()
+                return@launch
+            }
+            val latestPath = progressStore.lastPlayedPath()
+            if (latestPath != null && latestPath != current.relativePath) {
+                val latestTrack = libraryRepository.trackAt(latestPath)
+                if (latestTrack != null) {
+                    val currentUpdatedAt = progressStore.progressFor(current.relativePath)?.updatedAt ?: 0L
+                    val latestUpdatedAt = progressStore.progressFor(latestPath)?.updatedAt ?: 0L
+                    if (latestUpdatedAt > currentUpdatedAt) {
+                        val siblings = libraryRepository.siblingTracks(latestTrack)
+                        prepareQueueAndLoad(latestTrack, siblings, shouldAutoPlay = false, savePrevious = false)
+                        return@launch
+                    }
+                }
+            }
+            val saved = progressStore.progressFor(current.relativePath) ?: return@launch
+            if (!saved.isCompleted && kotlin.math.abs(saved.positionMs - exoPlayer.currentPosition) >= 2000L) {
+                val dur = saved.durationMs.takeIf { it > 0L } ?: _uiState.value.durationMs
+                val clamped = if (dur > 0L) saved.positionMs.coerceIn(0L, dur) else saved.positionMs.coerceAtLeast(0L)
+                exoPlayer.seekTo(clamped)
+                _uiState.value = _uiState.value.copy(
+                    currentPositionMs = clamped,
+                    durationMs = dur
+                )
+            }
+        }
     }
 
     fun resumeLastPlayed() {
@@ -394,9 +428,12 @@ class PlaybackEngine(
         track: AudioTrack,
         folderTracks: List<AudioTrack>,
         shouldAutoPlay: Boolean,
-        explicitPositionMs: Long? = null
+        explicitPositionMs: Long? = null,
+        savePrevious: Boolean = true
     ) {
-        saveProgressNow(immediate = true)
+        if (savePrevious) {
+            saveProgressNow(immediate = true)
+        }
         val file = libraryRepository.resolveSafeFile(track.relativePath) ?: return
         if (!file.exists()) return
 

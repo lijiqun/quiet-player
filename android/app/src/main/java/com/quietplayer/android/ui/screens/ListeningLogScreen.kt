@@ -25,14 +25,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.quietplayer.android.model.GitHubSyncUiState
 import com.quietplayer.android.model.ListeningLogEntry
 import com.quietplayer.android.model.formatDurationMs
 import com.quietplayer.android.ui.theme.QpColors
@@ -79,10 +84,13 @@ private data class LogWithDate(
 @Composable
 fun ListeningLogScreen(
     logs: List<ListeningLogEntry>,
+    syncUiState: GitHubSyncUiState,
     trackExists: (String) -> Boolean,
     onResumeFromLog: (ListeningLogEntry) -> Unit,
     onDeleteLog: (String) -> Unit,
     onClearAllLogs: () -> Unit,
+    onOpenGitHubSync: () -> Unit,
+    onQuickSyncNow: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -93,6 +101,7 @@ fun ListeningLogScreen(
     var deleteTarget by remember { mutableStateOf<ListeningLogEntry?>(null) }
 
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.CHINA) }
+    val syncTimeFormatter = remember { SimpleDateFormat("MM-dd HH:mm", Locale.CHINA) }
 
     val parsedLogs = remember(logs) {
         val cal = Calendar.getInstance()
@@ -202,6 +211,51 @@ fun ListeningLogScreen(
                     color = QpColors.TextPrimary,
                     modifier = Modifier.weight(1f)
                 )
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            if (syncUiState.config.isConfigured) QpColors.AccentInkBlueTint
+                            else QpColors.ContainerLinen.copy(alpha = 0.72f)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (syncUiState.config.isConfigured) QpColors.AccentInkBlue.copy(alpha = 0.35f)
+                            else QpColors.DividerStroke,
+                            shape = CircleShape
+                        )
+                        .clickable(onClick = onOpenGitHubSync)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (syncUiState.isSyncing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 1.8.dp,
+                            color = QpColors.AccentInkBlue
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudSync,
+                            contentDescription = "GitHub 同步",
+                            tint = QpColors.AccentInkBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (syncUiState.isSyncing) {
+                            "同步中"
+                        } else if (syncUiState.config.isConfigured) {
+                            "同步"
+                        } else {
+                            "云同步"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = QpColors.AccentInkBlue
+                    )
+                }
                 if (logs.isNotEmpty()) {
                     TextButton(onClick = { showClearConfirm = true }) {
                         Text(
@@ -209,6 +263,48 @@ fun ListeningLogScreen(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                             color = QpColors.StatusCancelRed
+                        )
+                    }
+                }
+            }
+
+            if (syncUiState.config.isConfigured) {
+                val stripText = when {
+                    syncUiState.isSyncing -> "正在与 ${syncUiState.config.repoDisplayName} 同步..."
+                    !syncUiState.lastError.isNullOrBlank() -> "同步失败：${syncUiState.lastError}"
+                    !syncUiState.lastResultMessage.isNullOrBlank() -> syncUiState.lastResultMessage
+                    syncUiState.lastSyncAtMillis > 0L -> "已开启同步 · 上次 ${syncTimeFormatter.format(Date(syncUiState.lastSyncAtMillis))}"
+                    else -> "已绑定 ${syncUiState.config.repoDisplayName} · 点击右侧可立即同步"
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 18.dp, bottom = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(QpColors.SurfaceIvory)
+                        .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenGitHubSync)
+                        .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stripText,
+                        fontSize = 12.sp,
+                        color = if (!syncUiState.lastError.isNullOrBlank()) QpColors.StatusCancelRed else QpColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onQuickSyncNow,
+                        enabled = !syncUiState.isSyncing,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "立即同步",
+                            tint = QpColors.AccentInkBlue,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -250,6 +346,24 @@ fun ListeningLogScreen(
                             color = QpColors.TextSecondary,
                             textAlign = TextAlign.Center
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        if (syncUiState.config.isConfigured) {
+                            Button(
+                                onClick = onQuickSyncNow,
+                                enabled = !syncUiState.isSyncing,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = QpColors.AccentInkBlue)
+                            ) {
+                                Text(if (syncUiState.isSyncing) "正在同步..." else "从 GitHub 拉取其他设备日志")
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = onOpenGitHubSync,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("配置 GitHub 多设备日志同步", color = QpColors.AccentInkBlue)
+                            }
+                        }
                     }
                 }
             } else {
@@ -387,7 +501,7 @@ fun ListeningLogScreen(
                                             item = logItem,
                                             exists = exists,
                                             onClick = {
-                                                if (exists) onResumeFromLog(logItem.entry)
+                                                onResumeFromLog(logItem.entry)
                                             },
                                             onLongClick = {
                                                 deleteTarget = logItem.entry
@@ -545,6 +659,10 @@ private fun LogEntryRow(
                     append(" / ")
                     append(formatDurationMs(entry.durationMs))
                 }
+                if (entry.deviceName.isNotBlank()) {
+                    append(" · ")
+                    append(entry.deviceName)
+                }
             }
             Text(
                 text = progressText,
@@ -573,11 +691,18 @@ private fun LogEntryRow(
                 )
             }
         } else {
-            Text(
-                text = "已删除",
-                fontSize = 11.sp,
-                color = QpColors.TextSecondary
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(QpColors.ContainerLinen)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "无该文件",
+                    fontSize = 11.sp,
+                    color = QpColors.TextSecondary
+                )
+            }
         }
     }
 }

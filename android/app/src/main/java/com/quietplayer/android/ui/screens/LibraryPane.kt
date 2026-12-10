@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Pause
@@ -129,6 +130,7 @@ fun LibraryPane(
     onTogglePlayPause: () -> Unit,
     onOpenWiFiTransfer: () -> Unit,
     onOpenListeningLog: () -> Unit,
+    onOpenGitHubSync: () -> Unit = {},
     onOpenSortSheet: () -> Unit,
     onCreateFolder: (String) -> Unit,
     onImportAudioFiles: () -> Unit,
@@ -499,6 +501,16 @@ fun LibraryPane(
                                 }
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text("GitHub 日志同步", color = QpColors.TextPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.CloudSync, contentDescription = null, tint = QpColors.AccentInkBlue)
+                            },
+                            onClick = {
+                                showAddMenu = false
+                                onOpenGitHubSync()
+                            }
+                        )
                         if (appVersionName.isNotBlank()) {
                             HorizontalDivider(
                                 color = QpColors.DividerStroke,

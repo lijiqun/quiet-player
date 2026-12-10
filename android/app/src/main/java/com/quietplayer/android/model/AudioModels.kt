@@ -181,7 +181,32 @@ data class ListeningLogEntry(
     val startedAtMillis: Long,
     val lastUpdatedAtMillis: Long,
     val positionMs: Long,
-    val durationMs: Long
+    val durationMs: Long,
+    val deviceName: String = ""
+)
+
+data class GitHubSyncConfig(
+    val owner: String = "",
+    val repo: String = "",
+    val branch: String = "main",
+    val filePath: String = "quietplayer-sync.json",
+    val token: String = "",
+    val deviceName: String = "",
+    val autoSyncEnabled: Boolean = true
+) {
+    val isConfigured: Boolean
+        get() = owner.isNotBlank() && repo.isNotBlank() && token.isNotBlank() && filePath.isNotBlank()
+
+    val repoDisplayName: String
+        get() = if (owner.isNotBlank() && repo.isNotBlank()) "$owner/$repo" else ""
+}
+
+data class GitHubSyncUiState(
+    val config: GitHubSyncConfig = GitHubSyncConfig(),
+    val isSyncing: Boolean = false,
+    val lastSyncAtMillis: Long = 0L,
+    val lastResultMessage: String? = null,
+    val lastError: String? = null
 )
 
 fun formatDurationMs(ms: Long): String {

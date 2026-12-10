@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
 import java.util.Collections
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 data class DirectoryListing(
@@ -48,6 +49,14 @@ class LibraryRepository(
     private val durationCache = ConcurrentHashMap<String, Long>()
     private val loadingDurations = Collections.synchronizedSet(mutableSetOf<String>())
 
+    private data class LocalTrackIndex(
+        val exactPaths: Set<String>,
+        val uniqueByFileName: Map<String, String>
+    )
+
+    @Volatile
+    private var cachedTrackIndex: LocalTrackIndex? = null
+
     private val _libraryVersion = MutableStateFlow(0)
     val libraryVersion: StateFlow<Int> = _libraryVersion.asStateFlow()
 
@@ -55,6 +64,7 @@ class LibraryRepository(
     val cachedDurations: StateFlow<Map<String, Long>> = _cachedDurations.asStateFlow()
 
     fun notifyChanged() {
+        cachedTrackIndex = null
         _libraryVersion.value += 1
     }
 
@@ -138,6 +148,56 @@ class LibraryRepository(
         val sortedFolders = sortFolders(folders, sortOption)
         val sortedTracks = sortTracks(tracks, sortOption)
         return DirectoryListing(sortedFolders, sortedTracks)
+    }
+
+    fun findTrackForSync(remoteRelativePath: String): AudioTrack? {
+        val localPath = resolveTrackPath(remoteRelativePath) ?: return null
+        return trackAt(localPath)
+    }
+
+    fun resolveTrackPath(remoteRelativePath: String): String? {
+        val clean = normalizeRelativePath(remoteRelativePath)
+        if (clean.isEmpty()) return null
+        val index = getOrBuildTrackIndex()
+        if (clean in index.exactPaths) return clean
+        val fileName = clean.substringAfterLast('/').lowercase(Locale.ROOT)
+        if (fileName.isEmpty()) return null
+        return index.uniqueByFileName[fileName]
+    }
+
+    private fun getOrBuildTrackIndex(): LocalTrackIndex {
+        cachedTrackIndex?.let { return it }
+        val exactPaths = HashSet<String>()
+        val nameBuckets = HashMap<String, MutableList<String>>()
+
+        fun scan(dir: File, prefix: String) {
+            val children = dir.listFiles() ?: return
+            for (child in children) {
+                val name = child.name
+                if (name.startsWith(".")) continue
+                val rel = if (prefix.isEmpty()) name else "$prefix/$name"
+                if (child.isDirectory) {
+                    scan(child, rel)
+                } else if (AudioFormats.isSupportedExtension(child.extension)) {
+                    exactPaths.add(rel)
+                    nameBuckets.getOrPut(name.lowercase(Locale.ROOT)) { ArrayList(1) }.add(rel)
+                }
+            }
+        }
+
+        if (libraryRoot.exists()) {
+            scan(libraryRoot, "")
+        }
+
+        val unique = HashMap<String, String>()
+        for ((lowerName, paths) in nameBuckets) {
+            if (paths.size == 1) {
+                unique[lowerName] = paths[0]
+            }
+        }
+        val built = LocalTrackIndex(exactPaths = exactPaths, uniqueByFileName = unique)
+        cachedTrackIndex = built
+        return built
     }
 
     fun trackAt(relativePath: String): AudioTrack? {

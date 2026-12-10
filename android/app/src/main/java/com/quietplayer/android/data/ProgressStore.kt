@@ -286,6 +286,73 @@ class ProgressStore(context: Context) {
         }
     }
 
+    fun mergeRemoteProgress(
+        remoteTracks: Map<String, TrackProgress>,
+        resolveLocalPath: (String) -> String?
+    ): Int {
+        if (remoteTracks.isEmpty()) return 0
+        synchronized(lock) {
+            val current = _state.value
+            val updatedTracks = current.tracks.toMutableMap()
+            val updatedFolderMap = current.lastTrackPerFolder.toMutableMap()
+            var updatedCount = 0
+            var newestMatchedPath: String? = null
+            var newestMatchedUpdatedAt = 0L
+
+            for ((remotePath, remoteProg) in remoteTracks) {
+                val localPath = resolveLocalPath(remotePath) ?: continue
+                val existing = updatedTracks[localPath]
+                if (existing == null || remoteProg.updatedAt > existing.updatedAt) {
+                    val mergedDuration = if (remoteProg.durationMs > 0L) {
+                        remoteProg.durationMs
+                    } else {
+                        existing?.durationMs ?: 0L
+                    }
+                    val merged = TrackProgress(
+                        positionMs = remoteProg.positionMs.coerceAtLeast(0L),
+                        durationMs = mergedDuration,
+                        isCompleted = remoteProg.isCompleted,
+                        updatedAt = remoteProg.updatedAt
+                    )
+                    updatedTracks[localPath] = merged
+                    updatedCount++
+
+                    val localFolder = localPath.substringBeforeLast('/', "")
+                    val currentFolderTrack = updatedFolderMap[localFolder]
+                    val currentFolderUpdatedAt = currentFolderTrack?.let { updatedTracks[it]?.updatedAt } ?: 0L
+                    if (currentFolderTrack == null || merged.updatedAt > currentFolderUpdatedAt) {
+                        updatedFolderMap[localFolder] = localPath
+                    }
+
+                    if (merged.updatedAt > newestMatchedUpdatedAt) {
+                        newestMatchedUpdatedAt = merged.updatedAt
+                        newestMatchedPath = localPath
+                    }
+                }
+            }
+
+            if (updatedCount == 0) return 0
+
+            var nextLastPlayed = current.lastPlayedRelativePath
+            if (newestMatchedPath != null) {
+                val existingLast = nextLastPlayed?.takeIf { resolveLocalPath(it) != null }
+                val existingLastUpdatedAt = existingLast?.let { updatedTracks[it]?.updatedAt } ?: 0L
+                if (existingLast == null || newestMatchedUpdatedAt > existingLastUpdatedAt) {
+                    nextLastPlayed = newestMatchedPath
+                }
+            }
+
+            val nextState = current.copy(
+                tracks = updatedTracks,
+                lastTrackPerFolder = updatedFolderMap,
+                lastPlayedRelativePath = nextLastPlayed
+            )
+            _state.value = nextState
+            saveLocked(nextState, force = true)
+            return updatedCount
+        }
+    }
+
     private fun loadInternal(): PersistedProgressState {
         if (!file.exists()) return PersistedProgressState()
         return try {
