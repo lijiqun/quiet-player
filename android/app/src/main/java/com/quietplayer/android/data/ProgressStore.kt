@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 data class PersistedProgressState(
     val tracks: Map<String, TrackProgress> = emptyMap(),
@@ -24,8 +26,10 @@ data class PersistedProgressState(
 class ProgressStore(context: Context) {
     private val file = File(context.filesDir, "progress.json")
     private val lock = Any()
+    @Volatile
     private var lastWriteMillis = 0L
     private val minWriteIntervalMs = 4000L
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private val _state = MutableStateFlow(loadInternal())
     val state: StateFlow<PersistedProgressState> = _state.asStateFlow()
@@ -281,8 +285,13 @@ class ProgressStore(context: Context) {
     }
 
     fun flush() {
-        synchronized(lock) {
-            saveLocked(_state.value, force = true)
+        val snapshot = synchronized(lock) {
+            lastWriteMillis = System.currentTimeMillis()
+            _state.value
+        }
+        try {
+            ioExecutor.submit { writeStateToDisk(snapshot) }.get(2000L, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
         }
     }
 
@@ -302,7 +311,7 @@ class ProgressStore(context: Context) {
             for ((remotePath, remoteProg) in remoteTracks) {
                 val localPath = resolveLocalPath(remotePath) ?: continue
                 val existing = updatedTracks[localPath]
-                if (existing == null || remoteProg.updatedAt > existing.updatedAt) {
+                if (existing == null || remoteProg.updatedAt / 1000L > existing.updatedAt / 1000L) {
                     val mergedDuration = if (remoteProg.durationMs > 0L) {
                         remoteProg.durationMs
                     } else {
@@ -416,6 +425,12 @@ class ProgressStore(context: Context) {
         val now = System.currentTimeMillis()
         if (!force && now - lastWriteMillis < minWriteIntervalMs) return
         lastWriteMillis = now
+        ioExecutor.execute {
+            writeStateToDisk(state)
+        }
+    }
+
+    private fun writeStateToDisk(state: PersistedProgressState) {
         try {
             val root = JSONObject()
             val tracksObj = JSONObject()

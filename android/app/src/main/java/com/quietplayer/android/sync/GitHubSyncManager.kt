@@ -27,6 +27,8 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Calendar
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -306,74 +308,100 @@ class GitHubSyncManager(
         readTimeoutMs: Int,
         onProgressMerged: (() -> Unit)?
     ): Result<String> {
-        val contentsBaseUrl = buildContentsUrl(cfg.owner, cfg.repo, cfg.filePath)
-        val getUrl = "$contentsBaseUrl?ref=${encodeSegment(cfg.branch)}"
+        val curMonth = currentYearMonth()
+        val prevMonth = previousYearMonth()
+        val monthlyPath = resolveMonthlyFilePath(cfg.filePath, curMonth)
+        val monthlyUrl = buildContentsUrl(cfg.owner, cfg.repo, monthlyPath)
 
-        val getResp = try {
-            executeHttp(
-                method = "GET",
-                urlString = getUrl,
-                token = cfg.token,
-                body = null,
-                connectTimeoutMs = connectTimeoutMs,
-                readTimeoutMs = readTimeoutMs
-            )
+        val monthlyRes = try {
+            fetchRemoteFile(cfg, monthlyPath, connectTimeoutMs, readTimeoutMs)
         } catch (e: Exception) {
             return Result.failure(IllegalStateException(formatNetworkError(e)))
         }
 
-        val remoteSha: String?
-        val remotePayload: RemoteSyncPayload
-
-        when (getResp.code) {
-            200 -> {
-                val json = JSONObject(getResp.body)
-                remoteSha = json.optString("sha", "").takeIf { it.isNotEmpty() }
-                var rawJsonText = ""
-                val encodedContent = json.optString("content", "")
-                if (encodedContent.isNotEmpty()) {
-                    val cleaned = encodedContent.replace("\n", "").replace("\r", "")
-                    rawJsonText = String(Base64.decode(cleaned, Base64.DEFAULT), Charsets.UTF_8)
-                } else {
-                    val downloadUrl = json.optString("download_url", "")
-                    if (downloadUrl.isNotEmpty()) {
-                        val dlResp = executeHttp(
-                            method = "GET",
-                            urlString = downloadUrl,
-                            token = cfg.token,
-                            body = null,
-                            connectTimeoutMs = connectTimeoutMs,
-                            readTimeoutMs = readTimeoutMs
-                        )
-                        if (dlResp.code == 200) {
-                            rawJsonText = dlResp.body
-                        }
-                    }
-                }
-                remotePayload = parseSyncPayload(rawJsonText)
-            }
-            404 -> {
-                remoteSha = null
-                remotePayload = RemoteSyncPayload()
-            }
+        when (monthlyRes.code) {
+            200, 404 -> Unit
             401, 403 -> {
-                return Result.failure(IllegalStateException("Token 无效或缺少该仓库 Contents 读写权限（HTTP ${getResp.code}）"))
+                return Result.failure(IllegalStateException("Token 无效或缺少该仓库 Contents 读写权限（HTTP ${monthlyRes.code}）"))
             }
             else -> {
-                return Result.failure(IllegalStateException("拉取云端日志失败（HTTP ${getResp.code}）：${extractGitHubMessage(getResp.body)}"))
+                return Result.failure(IllegalStateException("拉取云端日志失败（HTTP ${monthlyRes.code}）：${extractGitHubMessage(monthlyRes.errorBody)}"))
             }
         }
 
-        // 1. Merge remote logs into local ListeningLogStore
-        val logsChanged = listeningLogStore.mergeRemoteLogs(remotePayload.logs)
+        val remoteSha = monthlyRes.sha
+        val remotePayload = monthlyRes.payload
+        val legacySeeded = prefs.getBoolean(KEY_LEGACY_SEEDED, false)
+        var shouldMarkLegacySeeded = false
+        val seedPayloads = ArrayList<RemoteSyncPayload>()
 
-        // 2. Build effective remote progress (remote.progress supplemented by newer remote.logs entries)
-        val effectiveRemoteProgress = LinkedHashMap<String, TrackProgress>(remotePayload.progress.size + remotePayload.logs.size)
-        effectiveRemoteProgress.putAll(remotePayload.progress)
-        for (log in remotePayload.logs) {
+        if (monthlyRes.code == 404) {
+            // New month or first shard: seed progress/recent logs from previous month or legacy single file
+            val prevPath = resolveMonthlyFilePath(cfg.filePath, prevMonth)
+            var seededFromPrev = false
+            if (prevPath != monthlyPath) {
+                try {
+                    val prevRes = fetchRemoteFile(cfg, prevPath, connectTimeoutMs, readTimeoutMs)
+                    if (prevRes.code == 200) {
+                        seedPayloads.add(prevRes.payload)
+                        seededFromPrev = true
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            val legacyPath = cfg.filePath.trim().replace('\\', '/').trimStart('/')
+            if (!seededFromPrev && !legacySeeded && legacyPath.isNotEmpty() && legacyPath != monthlyPath && legacyPath != prevPath) {
+                try {
+                    val legacyRes = fetchRemoteFile(cfg, legacyPath, connectTimeoutMs, readTimeoutMs)
+                    if (legacyRes.code == 200) {
+                        seedPayloads.add(legacyRes.payload)
+                    }
+                    if (legacyRes.code == 200 || legacyRes.code == 404) {
+                        shouldMarkLegacySeeded = true
+                    }
+                } catch (_: Exception) {
+                }
+            } else if (seededFromPrev && !legacySeeded) {
+                shouldMarkLegacySeeded = true
+            }
+        } else if (!legacySeeded) {
+            val legacyPath = cfg.filePath.trim().replace('\\', '/').trimStart('/')
+            if (legacyPath.isNotEmpty() && legacyPath != monthlyPath) {
+                try {
+                    val legacyRes = fetchRemoteFile(cfg, legacyPath, connectTimeoutMs, readTimeoutMs)
+                    if (legacyRes.code == 200) {
+                        seedPayloads.add(legacyRes.payload)
+                    }
+                    if (legacyRes.code == 200 || legacyRes.code == 404) {
+                        shouldMarkLegacySeeded = true
+                    }
+                } catch (_: Exception) {
+                }
+            } else {
+                shouldMarkLegacySeeded = true
+            }
+        }
+
+        // 1. Merge remote logs (seed + current month) into local ListeningLogStore
+        val incomingLogs = ArrayList<ListeningLogEntry>(
+            seedPayloads.sumOf { it.logs.size } + remotePayload.logs.size
+        )
+        for (seed in seedPayloads) {
+            incomingLogs.addAll(seed.logs)
+        }
+        incomingLogs.addAll(remotePayload.logs)
+        val logsChanged = listeningLogStore.mergeRemoteLogs(incomingLogs)
+
+        // 2. Build effective remote progress (seed + current month, supplemented by newer remote logs)
+        val effectiveRemoteProgress = LinkedHashMap<String, TrackProgress>()
+        for (seed in seedPayloads) {
+            mergeProgressMap(effectiveRemoteProgress, seed.progress)
+        }
+        mergeProgressMap(effectiveRemoteProgress, remotePayload.progress)
+        for (log in incomingLogs) {
             if (log.relativePath.isBlank()) continue
             val existing = effectiveRemoteProgress[log.relativePath]
-            if (existing == null || log.lastUpdatedAtMillis > existing.updatedAt) {
+            if (existing == null || log.lastUpdatedAtMillis / 1000L > existing.updatedAt / 1000L) {
                 val dur = if (log.durationMs > 0L) log.durationMs else (existing?.durationMs ?: 0L)
                 val completed = dur > 0L && log.positionMs >= (dur - 2000L).coerceAtLeast(0L)
                 effectiveRemoteProgress[log.relativePath] = TrackProgress(
@@ -393,14 +421,21 @@ class GitHubSyncManager(
                 onProgressMerged?.invoke()
             }
         }
+        if (shouldMarkLegacySeeded) {
+            prefs.edit().putBoolean(KEY_LEGACY_SEEDED, true).apply()
+        }
 
-        // 3. Build merged payload to push (preserve remote-only device tracks + local tracks)
-        val mergedLogs = listeningLogStore.exportEntries()
+        // 3. Build merged compact monthly payload to push (only current month logs + active progress)
+        val mergedMonthLogs = listeningLogStore.exportEntriesForMonth(curMonth)
+            .let { if (it.size > MAX_MONTHLY_LOG_ITEMS) it.take(MAX_MONTHLY_LOG_ITEMS) else it }
         val mergedProgress = LinkedHashMap<String, TrackProgress>()
-        mergedProgress.putAll(remotePayload.progress)
+        for (seed in seedPayloads) {
+            mergeProgressMap(mergedProgress, seed.progress)
+        }
+        mergeProgressMap(mergedProgress, remotePayload.progress)
         for ((localPath, localProg) in progressStore.state.value.tracks) {
             val prev = mergedProgress[localPath]
-            if (prev == null || localProg.updatedAt > prev.updatedAt) {
+            if (prev == null || localProg.updatedAt / 1000L > prev.updatedAt / 1000L) {
                 mergedProgress[localPath] = localProg
             }
         }
@@ -413,28 +448,29 @@ class GitHubSyncManager(
             mergedProgress
         }
 
-        val candidateCanonical = buildCanonicalDigest(mergedLogs, trimmedProgress)
+        val candidateCanonical = buildCanonicalDigest(mergedMonthLogs, trimmedProgress)
         val remoteCanonical = buildCanonicalDigest(remotePayload.logs, remotePayload.progress)
         if (remoteSha != null && candidateCanonical == remoteCanonical) {
             return Result.success(
                 if (logsChanged > 0 || progressChanged > 0) {
-                    "同步完成 · 拉取日志 $logsChanged 条 · 更新本机进度 $progressChanged 首"
+                    "已同步 $curMonth · 拉取日志 $logsChanged 条 · 更新本机进度 $progressChanged 首"
                 } else {
-                    "已是最新，无需上传"
+                    "$curMonth 已是最新，无需上传"
                 }
             )
         }
 
-        // 4. Upload merged JSON via GitHub Contents API PUT
-        val payloadJson = serializeSyncPayload(
-            logs = mergedLogs,
+        // 4. Upload compact monthly JSON via GitHub Contents API PUT
+        val payloadJson = serializeSyncPayloadV2(
+            yearMonth = curMonth,
+            logs = mergedMonthLogs,
             progress = trimmedProgress,
             updatedBy = currentDeviceName(),
             updatedAt = System.currentTimeMillis()
         )
         val contentBase64 = Base64.encodeToString(payloadJson.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         val putBody = JSONObject().apply {
-            put("message", "sync: quietplayer logs (${currentDeviceName()})")
+            put("message", "sync: $curMonth (${currentDeviceName()})")
             put("branch", cfg.branch)
             put("content", contentBase64)
             if (!remoteSha.isNullOrEmpty()) {
@@ -445,7 +481,7 @@ class GitHubSyncManager(
         val putResp = try {
             executeHttp(
                 method = "PUT",
-                urlString = contentsBaseUrl,
+                urlString = monthlyUrl,
                 token = cfg.token,
                 body = putBody.toString(),
                 connectTimeoutMs = connectTimeoutMs,
@@ -457,7 +493,7 @@ class GitHubSyncManager(
 
         return when (putResp.code) {
             200, 201 -> Result.success(
-                "同步完成 · 拉取日志 $logsChanged 条 · 更新本机进度 $progressChanged 首 · 云端共 ${mergedLogs.size} 条"
+                "已同步 $curMonth · 拉取日志 $logsChanged 条 · 更新本机进度 $progressChanged 首 · 本月云端 ${mergedMonthLogs.size} 条"
             )
             409 -> Result.failure(ConflictRetryException("远端存在并发更新，正在重试"))
             401, 403 -> Result.failure(IllegalStateException("无写入权限，请确认 Token 开启了 Contents Read and write（HTTP ${putResp.code}）"))
@@ -466,95 +502,237 @@ class GitHubSyncManager(
         }
     }
 
+    private fun fetchRemoteFile(
+        cfg: GitHubSyncConfig,
+        filePath: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int
+    ): RemoteFileResult {
+        val contentsBaseUrl = buildContentsUrl(cfg.owner, cfg.repo, filePath)
+        val getUrl = "$contentsBaseUrl?ref=${encodeSegment(cfg.branch)}"
+        val getResp = executeHttp(
+            method = "GET",
+            urlString = getUrl,
+            token = cfg.token,
+            body = null,
+            connectTimeoutMs = connectTimeoutMs,
+            readTimeoutMs = readTimeoutMs
+        )
+        if (getResp.code == 404) {
+            return RemoteFileResult(code = 404, sha = null, payload = RemoteSyncPayload())
+        }
+        if (getResp.code != 200) {
+            return RemoteFileResult(
+                code = getResp.code,
+                sha = null,
+                payload = RemoteSyncPayload(),
+                errorBody = getResp.body
+            )
+        }
+
+        val json = JSONObject(getResp.body)
+        val remoteSha = json.optString("sha", "").takeIf { it.isNotEmpty() }
+        var rawJsonText = ""
+        val encodedContent = json.optString("content", "")
+        if (encodedContent.isNotEmpty()) {
+            val cleaned = encodedContent.replace("\n", "").replace("\r", "")
+            rawJsonText = String(Base64.decode(cleaned, Base64.DEFAULT), Charsets.UTF_8)
+        } else {
+            // Fallback for >1MB files: try Git Blobs API first, then download_url
+            if (remoteSha != null) {
+                val blobUrl = "https://api.github.com/repos/${encodeSegment(cfg.owner)}/${encodeSegment(cfg.repo)}/git/blobs/${encodeSegment(remoteSha)}"
+                val blobResp = executeHttp(
+                    method = "GET",
+                    urlString = blobUrl,
+                    token = cfg.token,
+                    body = null,
+                    connectTimeoutMs = connectTimeoutMs,
+                    readTimeoutMs = readTimeoutMs
+                )
+                if (blobResp.code == 200) {
+                    val blobJson = JSONObject(blobResp.body)
+                    val blobContent = blobJson.optString("content", "")
+                    if (blobContent.isNotEmpty()) {
+                        val cleaned = blobContent.replace("\n", "").replace("\r", "")
+                        rawJsonText = String(Base64.decode(cleaned, Base64.DEFAULT), Charsets.UTF_8)
+                    }
+                }
+            }
+            if (rawJsonText.isEmpty()) {
+                val downloadUrl = json.optString("download_url", "")
+                if (downloadUrl.isNotEmpty()) {
+                    val dlResp = executeHttp(
+                        method = "GET",
+                        urlString = downloadUrl,
+                        token = cfg.token,
+                        body = null,
+                        connectTimeoutMs = connectTimeoutMs,
+                        readTimeoutMs = readTimeoutMs
+                    )
+                    if (dlResp.code == 200) {
+                        rawJsonText = dlResp.body
+                    }
+                }
+            }
+        }
+        return RemoteFileResult(
+            code = 200,
+            sha = remoteSha,
+            payload = parseSyncPayload(rawJsonText)
+        )
+    }
+
+    private fun mergeProgressMap(
+        target: MutableMap<String, TrackProgress>,
+        incoming: Map<String, TrackProgress>
+    ) {
+        for ((path, prog) in incoming) {
+            val prev = target[path]
+            if (prev == null || prog.updatedAt / 1000L > prev.updatedAt / 1000L) {
+                target[path] = prog
+            }
+        }
+    }
+
     private fun parseSyncPayload(rawJson: String): RemoteSyncPayload {
         if (rawJson.isBlank()) return RemoteSyncPayload()
         return try {
             val root = JSONObject(rawJson)
-            val logsArr = root.optJSONArray("logs") ?: JSONArray()
-            val logs = ArrayList<ListeningLogEntry>(logsArr.length())
-            for (i in 0 until logsArr.length()) {
-                val obj = logsArr.optJSONObject(i) ?: continue
-                val id = obj.optString("id", "")
-                if (id.isEmpty()) continue
-                val rel = obj.optString("relativePath", "")
-                if (rel.isEmpty()) continue
-                logs.add(
-                    ListeningLogEntry(
-                        id = id,
-                        relativePath = rel,
-                        title = obj.optString("title", rel.substringAfterLast('/')),
-                        folderPath = obj.optString("folderPath", ""),
-                        folderName = obj.optString("folderName", "根目录"),
-                        startedAtMillis = obj.optLong("startedAtMillis", 0L),
-                        lastUpdatedAtMillis = obj.optLong("lastUpdatedAtMillis", 0L),
-                        positionMs = obj.optLong("positionMs", 0L),
-                        durationMs = obj.optLong("durationMs", 0L),
-                        deviceName = obj.optString("deviceName", "")
+            val isV2 = root.optInt("v", 1) >= 2 || root.has("l") || root.has("p")
+            if (isV2) {
+                val logsArr = root.optJSONArray("l") ?: JSONArray()
+                val logs = ArrayList<ListeningLogEntry>(logsArr.length())
+                for (i in 0 until logsArr.length()) {
+                    val row = logsArr.optJSONArray(i) ?: continue
+                    val id = row.optString(0, "")
+                    val rel = row.optString(1, "")
+                    if (id.isEmpty() || rel.isEmpty()) continue
+                    val folderPath = rel.substringBeforeLast('/', "")
+                    val fileName = rel.substringAfterLast('/')
+                    val defaultTitle = fileName.substringBeforeLast('.', fileName)
+                    val customTitle = row.optString(7, "").ifBlank { defaultTitle }
+                    logs.add(
+                        ListeningLogEntry(
+                            id = id,
+                            relativePath = rel,
+                            title = customTitle,
+                            folderPath = folderPath,
+                            folderName = if (folderPath.isEmpty()) "根目录" else folderPath.substringAfterLast('/'),
+                            startedAtMillis = row.optLong(2, 0L) * 1000L,
+                            lastUpdatedAtMillis = row.optLong(3, 0L) * 1000L,
+                            positionMs = row.optLong(4, 0L) * 1000L,
+                            durationMs = row.optLong(5, 0L) * 1000L,
+                            deviceName = row.optString(6, "")
+                        )
                     )
-                )
-            }
+                }
 
-            val progObj = root.optJSONObject("progress") ?: JSONObject()
-            val progMap = LinkedHashMap<String, TrackProgress>()
-            val keys = progObj.keys()
-            while (keys.hasNext()) {
-                val path = keys.next()
-                val item = progObj.optJSONObject(path) ?: continue
-                progMap[path] = TrackProgress(
-                    positionMs = item.optLong("positionMs", 0L),
-                    durationMs = item.optLong("durationMs", 0L),
-                    isCompleted = item.optBoolean("isCompleted", false),
-                    updatedAt = item.optLong("updatedAt", 0L)
-                )
+                val progObj = root.optJSONObject("p") ?: JSONObject()
+                val progMap = LinkedHashMap<String, TrackProgress>()
+                val keys = progObj.keys()
+                while (keys.hasNext()) {
+                    val path = keys.next()
+                    val row = progObj.optJSONArray(path) ?: continue
+                    progMap[path] = TrackProgress(
+                        positionMs = row.optLong(0, 0L) * 1000L,
+                        durationMs = row.optLong(1, 0L) * 1000L,
+                        isCompleted = row.optInt(2, 0) != 0,
+                        updatedAt = row.optLong(3, 0L) * 1000L
+                    )
+                }
+                RemoteSyncPayload(logs = logs, progress = progMap)
+            } else {
+                val logsArr = root.optJSONArray("logs") ?: JSONArray()
+                val logs = ArrayList<ListeningLogEntry>(logsArr.length())
+                for (i in 0 until logsArr.length()) {
+                    val obj = logsArr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "")
+                    if (id.isEmpty()) continue
+                    val rel = obj.optString("relativePath", "")
+                    if (rel.isEmpty()) continue
+                    logs.add(
+                        ListeningLogEntry(
+                            id = id,
+                            relativePath = rel,
+                            title = obj.optString("title", rel.substringAfterLast('/')),
+                            folderPath = obj.optString("folderPath", ""),
+                            folderName = obj.optString("folderName", "根目录"),
+                            startedAtMillis = obj.optLong("startedAtMillis", 0L),
+                            lastUpdatedAtMillis = obj.optLong("lastUpdatedAtMillis", 0L),
+                            positionMs = obj.optLong("positionMs", 0L),
+                            durationMs = obj.optLong("durationMs", 0L),
+                            deviceName = obj.optString("deviceName", "")
+                        )
+                    )
+                }
+
+                val progObj = root.optJSONObject("progress") ?: JSONObject()
+                val progMap = LinkedHashMap<String, TrackProgress>()
+                val keys = progObj.keys()
+                while (keys.hasNext()) {
+                    val path = keys.next()
+                    val item = progObj.optJSONObject(path) ?: continue
+                    progMap[path] = TrackProgress(
+                        positionMs = item.optLong("positionMs", 0L),
+                        durationMs = item.optLong("durationMs", 0L),
+                        isCompleted = item.optBoolean("isCompleted", false),
+                        updatedAt = item.optLong("updatedAt", 0L)
+                    )
+                }
+                RemoteSyncPayload(logs = logs, progress = progMap)
             }
-            RemoteSyncPayload(logs = logs, progress = progMap)
         } catch (_: Exception) {
             RemoteSyncPayload()
         }
     }
 
-    private fun serializeSyncPayload(
+    private fun serializeSyncPayloadV2(
+        yearMonth: String,
         logs: List<ListeningLogEntry>,
         progress: Map<String, TrackProgress>,
         updatedBy: String,
         updatedAt: Long
     ): String {
         val root = JSONObject()
-        root.put("schemaVersion", 1)
-        root.put("updatedAt", updatedAt)
-        root.put("updatedBy", updatedBy)
+        root.put("v", 2)
+        root.put("m", yearMonth)
+        root.put("u", (updatedAt / 1000L).coerceAtLeast(0L))
+        root.put("by", updatedBy)
 
         val logsArr = JSONArray()
         for (entry in logs) {
-            val obj = JSONObject()
-            obj.put("id", entry.id)
-            obj.put("relativePath", entry.relativePath)
-            obj.put("title", entry.title)
-            obj.put("folderPath", entry.folderPath)
-            obj.put("folderName", entry.folderName)
-            obj.put("startedAtMillis", entry.startedAtMillis)
-            obj.put("lastUpdatedAtMillis", entry.lastUpdatedAtMillis)
-            obj.put("positionMs", entry.positionMs)
-            obj.put("durationMs", entry.durationMs)
-            if (entry.deviceName.isNotBlank()) {
-                obj.put("deviceName", entry.deviceName)
+            val fileName = entry.relativePath.substringAfterLast('/')
+            val defaultTitle = fileName.substringBeforeLast('.', fileName)
+            val hasCustomTitle = entry.title.isNotBlank() && entry.title != defaultTitle
+            val row = JSONArray()
+            row.put(entry.id)
+            row.put(entry.relativePath)
+            row.put((entry.startedAtMillis / 1000L).coerceAtLeast(0L))
+            row.put((entry.lastUpdatedAtMillis / 1000L).coerceAtLeast(0L))
+            row.put((entry.positionMs / 1000L).coerceAtLeast(0L))
+            row.put((entry.durationMs / 1000L).coerceAtLeast(0L))
+            if (entry.deviceName.isNotBlank() || hasCustomTitle) {
+                row.put(entry.deviceName)
             }
-            logsArr.put(obj)
+            if (hasCustomTitle) {
+                row.put(entry.title)
+            }
+            logsArr.put(row)
         }
-        root.put("logs", logsArr)
+        root.put("l", logsArr)
 
         val progObj = JSONObject()
         for (key in progress.keys.sorted()) {
             val item = progress[key] ?: continue
-            val obj = JSONObject()
-            obj.put("positionMs", item.positionMs)
-            obj.put("durationMs", item.durationMs)
-            obj.put("isCompleted", item.isCompleted)
-            obj.put("updatedAt", item.updatedAt)
-            progObj.put(key, obj)
+            val row = JSONArray()
+            row.put((item.positionMs / 1000L).coerceAtLeast(0L))
+            row.put((item.durationMs / 1000L).coerceAtLeast(0L))
+            row.put(if (item.isCompleted) 1 else 0)
+            row.put((item.updatedAt / 1000L).coerceAtLeast(0L))
+            progObj.put(key, row)
         }
-        root.put("progress", progObj)
-        return root.toString(2)
+        root.put("p", progObj)
+        return root.toString()
     }
 
     private fun buildCanonicalDigest(
@@ -562,23 +740,34 @@ class GitHubSyncManager(
         progress: Map<String, TrackProgress>
     ): String {
         val sb = StringBuilder()
-        val sortedLogs = logs.sortedWith(compareByDescending<ListeningLogEntry> { it.lastUpdatedAtMillis }.thenBy { it.id })
+        val sortedLogs = logs.sortedWith(compareByDescending<ListeningLogEntry> { it.lastUpdatedAtMillis / 1000L }.thenBy { it.id })
         for (entry in sortedLogs) {
             sb.append(entry.id).append('|')
                 .append(entry.relativePath).append('|')
-                .append(entry.lastUpdatedAtMillis).append('|')
-                .append(entry.positionMs).append('|')
+                .append(entry.lastUpdatedAtMillis / 1000L).append('|')
+                .append(entry.positionMs / 1000L).append('|')
                 .append(entry.deviceName).append('\n')
         }
         sb.append("--\n")
         for (key in progress.keys.sorted()) {
             val p = progress[key] ?: continue
             sb.append(key).append('|')
-                .append(p.positionMs).append('|')
+                .append(p.positionMs / 1000L).append('|')
                 .append(p.isCompleted).append('|')
-                .append(p.updatedAt).append('\n')
+                .append(p.updatedAt / 1000L).append('\n')
         }
         return sb.toString()
+    }
+
+    private fun currentYearMonth(): String {
+        val cal = Calendar.getInstance()
+        return String.format(Locale.US, "%04d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
+    }
+
+    private fun previousYearMonth(): String {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.MONTH, -1)
+        return String.format(Locale.US, "%04d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
     }
 
     private fun buildContentsUrl(owner: String, repo: String, filePath: String): String {
@@ -695,6 +884,13 @@ class GitHubSyncManager(
         val progress: Map<String, TrackProgress> = emptyMap()
     )
 
+    private data class RemoteFileResult(
+        val code: Int,
+        val sha: String?,
+        val payload: RemoteSyncPayload,
+        val errorBody: String = ""
+    )
+
     private class ConflictRetryException(message: String) : IllegalStateException(message)
 
     companion object {
@@ -707,6 +903,7 @@ class GitHubSyncManager(
         private const val KEY_DEVICE_NAME = "device_name"
         private const val KEY_AUTO_SYNC = "auto_sync"
         private const val KEY_LAST_SYNC_AT = "last_sync_at"
+        private const val KEY_LEGACY_SEEDED = "legacy_seeded_v2"
         private const val CONFIG_CODE_PREFIX = "QP_SYNC_V1:"
         private const val AUTO_SYNC_MIN_INTERVAL_MS = 10_000L
         private const val AUTO_CONNECT_TIMEOUT_MS = 6_000
@@ -715,7 +912,23 @@ class GitHubSyncManager(
         private const val MANUAL_READ_TIMEOUT_MS = 15_000
         private const val EXIT_CONNECT_TIMEOUT_MS = 5_000
         private const val EXIT_READ_TIMEOUT_MS = 6_000
-        private const val MAX_SYNC_PROGRESS_ITEMS = 5000
+        private const val MAX_SYNC_PROGRESS_ITEMS = 800
+        private const val MAX_MONTHLY_LOG_ITEMS = 1000
+
+        fun resolveMonthlyFilePath(baseFilePath: String, yearMonth: String): String {
+            val clean = baseFilePath.trim()
+                .replace('\\', '/')
+                .trimStart('/')
+                .ifBlank { "quietplayer-sync.json" }
+            val slashIdx = clean.lastIndexOf('/')
+            val dir = if (slashIdx >= 0) clean.substring(0, slashIdx + 1) else ""
+            val fileName = if (slashIdx >= 0) clean.substring(slashIdx + 1) else clean
+            val dotIdx = fileName.lastIndexOf('.')
+            val stemRaw = if (dotIdx > 0) fileName.substring(0, dotIdx) else fileName
+            val ext = if (dotIdx > 0) fileName.substring(dotIdx) else ".json"
+            val stem = stemRaw.replace(Regex("-\\d{4}-\\d{2}$"), "").ifBlank { "quietplayer-sync" }
+            return "$dir$stem-$yearMonth$ext"
+        }
 
         fun parseOwnerRepo(input: String): Pair<String, String>? {
             var cleaned = input.trim()

@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -194,21 +196,24 @@ fun ListeningLogScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = if (isTabletWide) 6.dp else 10.dp),
+                    .padding(horizontal = 10.dp, vertical = if (isTabletWide) 4.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.size(38.dp)
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "返回",
                         tint = QpColors.TextPrimary
                     )
                 }
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = "收听日志",
                     fontFamily = FontFamily.Serif,
-                    fontSize = 22.sp,
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = QpColors.TextPrimary,
                     modifier = Modifier.weight(1f)
@@ -281,17 +286,17 @@ fun ListeningLogScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 18.dp, end = 18.dp, bottom = 8.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .padding(start = 14.dp, end = 14.dp, bottom = 6.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(QpColors.SurfaceIvory)
-                        .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(12.dp))
+                        .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(10.dp))
                         .clickable(onClick = onOpenGitHubSync)
-                        .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(start = 10.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = stripText,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         color = if (!syncUiState.lastError.isNullOrBlank()) QpColors.StatusCancelRed else QpColors.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -300,13 +305,13 @@ fun ListeningLogScreen(
                     IconButton(
                         onClick = onQuickSyncNow,
                         enabled = !syncUiState.isSyncing,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(28.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "立即同步",
                             tint = QpColors.AccentInkBlue,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -373,13 +378,13 @@ fun ListeningLogScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = if (isTabletWide) 4.dp else 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (isTabletWide) 6.dp else 8.dp)
+                        .padding(bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     // Year row
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         item(key = "year_all") {
                             FilterPillChip(
@@ -408,8 +413,8 @@ fun ListeningLogScreen(
                     // Month row (when year selected)
                     if (selectedYear != null && availableMonths.isNotEmpty()) {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 18.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             item(key = "month_all") {
                                 FilterPillChip(
@@ -437,8 +442,8 @@ fun ListeningLogScreen(
                     // Day row (when year + month selected)
                     if (selectedYear != null && selectedMonth != null && availableDays.isNotEmpty()) {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 18.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             item(key = "day_all") {
                                 FilterPillChip(
@@ -458,22 +463,13 @@ fun ListeningLogScreen(
                     }
                 }
 
-                // Timeline List Grouped by Day
+                // Timeline List Grouped by Day (compact layout; 2-column grid on tablet wide screens)
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    item(key = "log_tip") {
-                        Text(
-                            text = "按时间倒序记录，点击任意一条可恢复到当时的进度继续播放（长按可删除单条）",
-                            fontSize = 12.sp,
-                            color = QpColors.TextSecondary,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                    }
-
-                    groupedByDay.forEach { (dayKey, itemsForDay) ->
+                    groupedByDay.forEachIndexed { dayIndex, (dayKey, itemsForDay) ->
                         item(key = "day_${dayKey.year}_${dayKey.month}_${dayKey.day}") {
                             val dayTitle = buildString {
                                 append("${dayKey.year}年${dayKey.month}月${dayKey.day}日")
@@ -482,39 +478,95 @@ fun ListeningLogScreen(
                                     yesterdayKey -> append(" · 昨天")
                                 }
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = dayTitle,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = QpColors.TextSecondary,
-                                    modifier = Modifier.padding(horizontal = 4.dp)
-                                )
+                            val countHint = if (isTabletWide && dayIndex == 0) {
+                                "共 ${itemsForDay.size} 条（点击续播 / 长按删除）"
+                            } else {
+                                "${itemsForDay.size} 条"
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = dayTitle,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = QpColors.TextSecondary
+                                    )
+                                    Text(
+                                        text = countHint,
+                                        fontSize = 11.sp,
+                                        color = QpColors.TextSecondary
+                                    )
+                                }
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(18.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(QpColors.SurfaceIvory)
-                                        .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(18.dp))
+                                        .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(14.dp))
                                 ) {
-                                    itemsForDay.forEachIndexed { idx, logItem ->
-                                        val exists = trackExists(logItem.entry.relativePath)
-                                        LogEntryRow(
-                                            item = logItem,
-                                            exists = exists,
-                                            onClick = {
-                                                onResumeFromLog(logItem.entry)
-                                            },
-                                            onLongClick = {
-                                                deleteTarget = logItem.entry
+                                    if (isTabletWide) {
+                                        val pairs = itemsForDay.chunked(2)
+                                        pairs.forEachIndexed { rowIdx, pair ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(IntrinsicSize.Min)
+                                            ) {
+                                                val leftItem = pair[0]
+                                                Box(modifier = Modifier.weight(1f)) {
+                                                    LogEntryRow(
+                                                        item = leftItem,
+                                                        exists = trackExists(leftItem.entry.relativePath),
+                                                        onClick = { onResumeFromLog(leftItem.entry) },
+                                                        onLongClick = { deleteTarget = leftItem.entry }
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(0.6.dp)
+                                                        .fillMaxHeight()
+                                                        .background(QpColors.DividerStroke)
+                                                )
+                                                Box(modifier = Modifier.weight(1f)) {
+                                                    if (pair.size > 1) {
+                                                        val rightItem = pair[1]
+                                                        LogEntryRow(
+                                                            item = rightItem,
+                                                            exists = trackExists(rightItem.entry.relativePath),
+                                                            onClick = { onResumeFromLog(rightItem.entry) },
+                                                            onLongClick = { deleteTarget = rightItem.entry }
+                                                        )
+                                                    }
+                                                }
                                             }
-                                        )
-                                        if (idx < itemsForDay.lastIndex) {
-                                            HorizontalDivider(
-                                                color = QpColors.DividerStroke,
-                                                thickness = 0.8.dp,
-                                                modifier = Modifier.padding(horizontal = 16.dp)
+                                            if (rowIdx < pairs.lastIndex) {
+                                                HorizontalDivider(
+                                                    color = QpColors.DividerStroke,
+                                                    thickness = 0.6.dp
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        itemsForDay.forEachIndexed { idx, logItem ->
+                                            LogEntryRow(
+                                                item = logItem,
+                                                exists = trackExists(logItem.entry.relativePath),
+                                                onClick = { onResumeFromLog(logItem.entry) },
+                                                onLongClick = { deleteTarget = logItem.entry }
                                             )
+                                            if (idx < itemsForDay.lastIndex) {
+                                                HorizontalDivider(
+                                                    color = QpColors.DividerStroke,
+                                                    thickness = 0.6.dp,
+                                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -523,7 +575,7 @@ fun ListeningLogScreen(
                     }
 
                     item(key = "bottom_pad") {
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                 }
             }
@@ -605,11 +657,11 @@ private fun FilterPillChip(
                 shape = CircleShape
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Text(
             text = label,
-            fontSize = 13.sp,
+            fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = if (selected) QpColors.AccentInkBlue else QpColors.TextPrimary
         )
@@ -629,36 +681,37 @@ private fun LogEntryRow(
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = item.timeText,
             fontFamily = FontFamily.Monospace,
-            fontSize = 13.sp,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = QpColors.AccentInkBlue,
-            modifier = Modifier.width(50.dp)
+            modifier = Modifier.width(40.dp)
         )
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             Text(
                 text = entry.title,
-                fontSize = 15.sp,
+                fontSize = 13.5.sp,
+                lineHeight = 17.sp,
                 fontWeight = FontWeight.Medium,
                 color = if (exists) QpColors.TextPrimary else QpColors.TextSecondary,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             val progressText = buildString {
                 append(entry.folderName)
-                append(" · 听到 ")
+                append(" · ")
                 append(formatDurationMs(entry.positionMs))
                 if (entry.durationMs > 0L) {
-                    append(" / ")
+                    append("/")
                     append(formatDurationMs(entry.durationMs))
                 }
                 if (entry.deviceName.isNotBlank()) {
@@ -668,19 +721,20 @@ private fun LogEntryRow(
             }
             Text(
                 text = progressText,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
                 color = QpColors.TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
 
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(6.dp))
 
         if (exists) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(24.dp)
                     .clip(CircleShape)
                     .background(QpColors.AccentInkBlueTint),
                 contentAlignment = Alignment.Center
@@ -689,19 +743,19 @@ private fun LogEntryRow(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "从该进度续播",
                     tint = QpColors.AccentInkBlue,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(14.dp)
                 )
             }
         } else {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .background(QpColors.ContainerLinen)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = "无该文件",
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     color = QpColors.TextSecondary
                 )
             }

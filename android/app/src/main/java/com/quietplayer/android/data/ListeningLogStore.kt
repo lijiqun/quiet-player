@@ -9,15 +9,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Calendar
+import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class ListeningLogStore(context: Context) {
     private val file = File(context.filesDir, "listening_logs.json")
     private val lock = Any()
-    private val maxEntries = 1000
+    private val maxEntries = 3000
     private val sessionMergeWindowMs = 10 * 60 * 1000L
     private val minWriteIntervalMs = 4000L
+    @Volatile
     private var lastWriteMillis = 0L
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private val _logs = MutableStateFlow(loadInternal())
     val logs: StateFlow<List<ListeningLogEntry>> = _logs.asStateFlow()
@@ -56,7 +62,7 @@ class ListeningLogStore(context: Context) {
                 activeLogId = updated.id
             } else {
                 val newEntry = ListeningLogEntry(
-                    id = UUID.randomUUID().toString(),
+                    id = newCompactId(),
                     relativePath = track.relativePath,
                     title = track.title,
                     folderPath = track.folderPath,
@@ -173,12 +179,31 @@ class ListeningLogStore(context: Context) {
     }
 
     fun flush() {
-        synchronized(lock) {
-            saveLocked(_logs.value, force = true)
+        val snapshot = synchronized(lock) {
+            lastWriteMillis = System.currentTimeMillis()
+            _logs.value.toList()
+        }
+        try {
+            ioExecutor.submit { writeSnapshotToDisk(snapshot) }.get(2000L, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
         }
     }
 
     fun exportEntries(): List<ListeningLogEntry> = _logs.value
+
+    fun exportEntriesForMonth(yearMonth: String): List<ListeningLogEntry> {
+        val cal = Calendar.getInstance()
+        return _logs.value.filter { entry ->
+            cal.timeInMillis = entry.lastUpdatedAtMillis
+            val ym = String.format(
+                Locale.US,
+                "%04d-%02d",
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH) + 1
+            )
+            ym == yearMonth
+        }
+    }
 
     fun mergeRemoteLogs(remoteLogs: List<ListeningLogEntry>): Int {
         if (remoteLogs.isEmpty()) return 0
@@ -195,7 +220,7 @@ class ListeningLogStore(context: Context) {
                     byId[remote.id] = remote
                     changedCount++
                 } else {
-                    val newer = if (remote.lastUpdatedAtMillis > existing.lastUpdatedAtMillis) {
+                    val newer = if (remote.lastUpdatedAtMillis / 1000L > existing.lastUpdatedAtMillis / 1000L) {
                         remote.copy(
                             startedAtMillis = minOf(
                                 existing.startedAtMillis.takeIf { it > 0L } ?: remote.startedAtMillis,
@@ -226,33 +251,79 @@ class ListeningLogStore(context: Context) {
         }
     }
 
+    private fun newCompactId(): String {
+        return UUID.randomUUID().toString().replace("-", "").take(12)
+    }
+
+    private fun deriveTitleFromPath(relativePath: String): String {
+        val fileName = relativePath.substringAfterLast('/')
+        return fileName.substringBeforeLast('.', fileName)
+    }
+
+    private fun deriveFolderName(folderPath: String): String {
+        return if (folderPath.isEmpty()) "根目录" else folderPath.substringAfterLast('/')
+    }
+
     private fun loadInternal(): List<ListeningLogEntry> {
         if (!file.exists()) return emptyList()
         return try {
-            val array = JSONArray(file.readText(Charsets.UTF_8))
-            val list = ArrayList<ListeningLogEntry>(array.length())
-            for (i in 0 until array.length()) {
-                val obj = array.optJSONObject(i) ?: continue
-                val id = obj.optString("id", "")
-                if (id.isEmpty()) continue
-                val relPath = obj.optString("relativePath", "")
-                if (relPath.isEmpty()) continue
-                list.add(
-                    ListeningLogEntry(
-                        id = id,
-                        relativePath = relPath,
-                        title = obj.optString("title", relPath.substringAfterLast('/')),
-                        folderPath = obj.optString("folderPath", ""),
-                        folderName = obj.optString("folderName", "根目录"),
-                        startedAtMillis = obj.optLong("startedAtMillis", 0L),
-                        lastUpdatedAtMillis = obj.optLong("lastUpdatedAtMillis", 0L),
-                        positionMs = obj.optLong("positionMs", 0L),
-                        durationMs = obj.optLong("durationMs", 0L),
-                        deviceName = obj.optString("deviceName", "")
+            val raw = file.readText(Charsets.UTF_8).trim()
+            if (raw.isEmpty()) return emptyList()
+
+            if (raw.startsWith("{")) {
+                val root = JSONObject(raw)
+                val array = root.optJSONArray("l") ?: return emptyList()
+                val list = ArrayList<ListeningLogEntry>(array.length())
+                for (i in 0 until array.length()) {
+                    val row = array.optJSONArray(i) ?: continue
+                    val id = row.optString(0, "")
+                    val relPath = row.optString(1, "")
+                    if (id.isEmpty() || relPath.isEmpty()) continue
+                    val folderPath = relPath.substringBeforeLast('/', "")
+                    val defaultTitle = deriveTitleFromPath(relPath)
+                    val customTitle = row.optString(7, "").ifBlank { defaultTitle }
+                    list.add(
+                        ListeningLogEntry(
+                            id = id,
+                            relativePath = relPath,
+                            title = customTitle,
+                            folderPath = folderPath,
+                            folderName = deriveFolderName(folderPath),
+                            startedAtMillis = row.optLong(2, 0L) * 1000L,
+                            lastUpdatedAtMillis = row.optLong(3, 0L) * 1000L,
+                            positionMs = row.optLong(4, 0L) * 1000L,
+                            durationMs = row.optLong(5, 0L) * 1000L,
+                            deviceName = row.optString(6, "")
+                        )
                     )
-                )
+                }
+                list.sortedByDescending { it.lastUpdatedAtMillis }
+            } else {
+                val array = JSONArray(raw)
+                val list = ArrayList<ListeningLogEntry>(array.length())
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "")
+                    if (id.isEmpty()) continue
+                    val relPath = obj.optString("relativePath", "")
+                    if (relPath.isEmpty()) continue
+                    list.add(
+                        ListeningLogEntry(
+                            id = id,
+                            relativePath = relPath,
+                            title = obj.optString("title", deriveTitleFromPath(relPath)),
+                            folderPath = obj.optString("folderPath", ""),
+                            folderName = obj.optString("folderName", "根目录"),
+                            startedAtMillis = obj.optLong("startedAtMillis", 0L),
+                            lastUpdatedAtMillis = obj.optLong("lastUpdatedAtMillis", 0L),
+                            positionMs = obj.optLong("positionMs", 0L),
+                            durationMs = obj.optLong("durationMs", 0L),
+                            deviceName = obj.optString("deviceName", "")
+                        )
+                    )
+                }
+                list.sortedByDescending { it.lastUpdatedAtMillis }
             }
-            list.sortedByDescending { it.lastUpdatedAtMillis }
         } catch (_: Exception) {
             emptyList()
         }
@@ -262,28 +333,41 @@ class ListeningLogStore(context: Context) {
         val now = System.currentTimeMillis()
         if (!force && now - lastWriteMillis < minWriteIntervalMs) return
         lastWriteMillis = now
+        val snapshot = list.toList()
+        ioExecutor.execute {
+            writeSnapshotToDisk(snapshot)
+        }
+    }
+
+    private fun writeSnapshotToDisk(list: List<ListeningLogEntry>) {
         try {
             val array = JSONArray()
             for (entry in list) {
-                val obj = JSONObject()
-                obj.put("id", entry.id)
-                obj.put("relativePath", entry.relativePath)
-                obj.put("title", entry.title)
-                obj.put("folderPath", entry.folderPath)
-                obj.put("folderName", entry.folderName)
-                obj.put("startedAtMillis", entry.startedAtMillis)
-                obj.put("lastUpdatedAtMillis", entry.lastUpdatedAtMillis)
-                obj.put("positionMs", entry.positionMs)
-                obj.put("durationMs", entry.durationMs)
-                if (entry.deviceName.isNotBlank()) {
-                    obj.put("deviceName", entry.deviceName)
+                val defaultTitle = deriveTitleFromPath(entry.relativePath)
+                val hasCustomTitle = entry.title.isNotBlank() && entry.title != defaultTitle
+                val row = JSONArray()
+                row.put(entry.id)
+                row.put(entry.relativePath)
+                row.put((entry.startedAtMillis / 1000L).coerceAtLeast(0L))
+                row.put((entry.lastUpdatedAtMillis / 1000L).coerceAtLeast(0L))
+                row.put((entry.positionMs / 1000L).coerceAtLeast(0L))
+                row.put((entry.durationMs / 1000L).coerceAtLeast(0L))
+                if (entry.deviceName.isNotBlank() || hasCustomTitle) {
+                    row.put(entry.deviceName)
                 }
-                array.put(obj)
+                if (hasCustomTitle) {
+                    row.put(entry.title)
+                }
+                array.put(row)
             }
+            val root = JSONObject()
+            root.put("v", 2)
+            root.put("l", array)
+            val content = root.toString()
             val tmp = File(file.parentFile, "listening_logs.json.tmp")
-            tmp.writeText(array.toString(), Charsets.UTF_8)
+            tmp.writeText(content, Charsets.UTF_8)
             if (!tmp.renameTo(file)) {
-                file.writeText(array.toString(), Charsets.UTF_8)
+                file.writeText(content, Charsets.UTF_8)
                 tmp.delete()
             }
         } catch (_: Exception) {

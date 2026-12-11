@@ -374,7 +374,7 @@ private fun SyncStatusActionCard(
                 val subtitle = if (syncUiState.lastSyncAtMillis > 0L) {
                     "上次同步：${timeFmt.format(Date(syncUiState.lastSyncAtMillis))}"
                 } else {
-                    "同步收听日志与音频播放进度到私有仓库"
+                    "按月分片紧凑同步（日常仅同步当月文件，长期不膨胀）"
                 }
                 Text(
                     text = subtitle,
@@ -653,7 +653,7 @@ private fun SyncFormCard(
             OutlinedTextField(
                 value = filePathInput,
                 onValueChange = onFilePathChange,
-                label = { Text("同步文件名") },
+                label = { Text("同步文件前缀（按月自动分片）") },
                 placeholder = { Text("quietplayer-sync.json") },
                 singleLine = true,
                 colors = fieldColors,
