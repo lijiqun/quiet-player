@@ -37,16 +37,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -153,7 +150,7 @@ fun ListeningLogScreen(
     }
 
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.CHINA) }
-    val syncTimeFormatter = remember { SimpleDateFormat("MM-dd HH:mm", Locale.CHINA) }
+    val syncError = syncUiState.lastError?.takeIf { syncUiState.config.isConfigured && it.isNotBlank() }
 
     val todayKey = remember {
         val cal = Calendar.getInstance()
@@ -329,10 +326,6 @@ fun ListeningLogScreen(
                     color = QpColors.TextPrimary,
                     modifier = Modifier.weight(1f)
                 )
-                SyncStatusPillButton(
-                    syncUiState = syncUiState,
-                    onClick = onOpenGitHubSync
-                )
                 if (parsedLogs.isNotEmpty()) {
                     TextButton(onClick = { showClearConfirm = true }) {
                         Text(
@@ -345,20 +338,15 @@ fun ListeningLogScreen(
                 }
             }
 
-            if (parsedLogs.isEmpty()) {
-                if (syncUiState.config.isConfigured && !isTabletWide) {
-                    MobileSyncStrip(
-                        syncUiState = syncUiState,
-                        syncTimeFormatter = syncTimeFormatter,
-                        onOpenGitHubSync = onOpenGitHubSync,
-                        onQuickSyncNow = onQuickSyncNow
-                    )
-                }
-                EmptyLogStateCard(
-                    syncUiState = syncUiState,
-                    onQuickSyncNow = onQuickSyncNow,
-                    onOpenGitHubSync = onOpenGitHubSync
+            if (syncError != null) {
+                SyncErrorBanner(
+                    errorMessage = syncError,
+                    onClick = onOpenGitHubSync
                 )
+            }
+
+            if (parsedLogs.isEmpty()) {
+                EmptyLogStateCard()
             } else if (isTabletWide) {
                 HorizontalDivider(color = QpColors.DividerStroke, thickness = 0.8.dp)
                 Row(modifier = Modifier.fillMaxSize()) {
@@ -371,7 +359,7 @@ fun ListeningLogScreen(
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Sync & Overview Card
+                        // Overview Card
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -381,42 +369,12 @@ fun ListeningLogScreen(
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "云端同步与概览",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = QpColors.TextSecondary
-                                )
-                                if (syncUiState.config.isConfigured) {
-                                    IconButton(
-                                        onClick = onQuickSyncNow,
-                                        enabled = !syncUiState.isSyncing,
-                                        modifier = Modifier.size(26.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = "立即同步",
-                                            tint = QpColors.AccentInkBlue,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            if (syncUiState.config.isConfigured) {
-                                Text(
-                                    text = formatSyncStripText(syncUiState, syncTimeFormatter),
-                                    fontSize = 11.5.sp,
-                                    color = if (!syncUiState.lastError.isNullOrBlank()) QpColors.StatusCancelRed else QpColors.TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.clickable(onClick = onOpenGitHubSync)
-                                )
-                            }
+                            Text(
+                                text = "收听概览",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = QpColors.TextSecondary
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -663,15 +621,6 @@ fun ListeningLogScreen(
                 }
             } else {
                 // Mobile Vertical Layout
-                if (syncUiState.config.isConfigured) {
-                    MobileSyncStrip(
-                        syncUiState = syncUiState,
-                        syncTimeFormatter = syncTimeFormatter,
-                        onOpenGitHubSync = onOpenGitHubSync,
-                        onQuickSyncNow = onQuickSyncNow
-                    )
-                }
-
                 // Single-row clean filter triggers
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -1013,107 +962,36 @@ fun ListeningLogScreen(
 }
 
 @Composable
-private fun SyncStatusPillButton(
-    syncUiState: GitHubSyncUiState,
+private fun SyncErrorBanner(
+    errorMessage: String,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
-            .clip(CircleShape)
-            .background(
-                if (syncUiState.config.isConfigured) QpColors.AccentInkBlueTint
-                else QpColors.ContainerLinen.copy(alpha = 0.72f)
-            )
-            .border(
-                width = 1.dp,
-                color = if (syncUiState.config.isConfigured) QpColors.AccentInkBlue.copy(alpha = 0.35f)
-                else QpColors.DividerStroke,
-                shape = CircleShape
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (syncUiState.isSyncing) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(14.dp),
-                strokeWidth = 1.8.dp,
-                color = QpColors.AccentInkBlue
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Rounded.CloudSync,
-                contentDescription = "GitHub 同步",
-                tint = QpColors.AccentInkBlue,
-                modifier = Modifier.size(16.dp)
-            )
-        }
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(
-            text = when {
-                syncUiState.isSyncing -> "同步中"
-                syncUiState.config.isConfigured -> "同步"
-                else -> "云同步"
-            },
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = QpColors.AccentInkBlue
-        )
-    }
-}
-
-@Composable
-private fun MobileSyncStrip(
-    syncUiState: GitHubSyncUiState,
-    syncTimeFormatter: SimpleDateFormat,
-    onOpenGitHubSync: () -> Unit,
-    onQuickSyncNow: () -> Unit
-) {
-    val stripText = formatSyncStripText(syncUiState, syncTimeFormatter)
-    Row(
-        modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(QpColors.SurfaceIvory)
-            .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(12.dp))
-            .clickable(onClick = onOpenGitHubSync)
-            .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+            .background(QpColors.StatusCancelRed.copy(alpha = 0.08f))
+            .border(1.dp, QpColors.StatusCancelRed.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = stripText,
-            fontSize = 11.5.sp,
-            color = if (!syncUiState.lastError.isNullOrBlank()) QpColors.StatusCancelRed else QpColors.TextSecondary,
+            text = "同步失败：$errorMessage",
+            fontSize = 12.sp,
+            color = QpColors.StatusCancelRed,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
-        IconButton(
-            onClick = onQuickSyncNow,
-            enabled = !syncUiState.isSyncing,
-            modifier = Modifier.size(28.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Refresh,
-                contentDescription = "立即同步",
-                tint = QpColors.AccentInkBlue,
-                modifier = Modifier.size(16.dp)
-            )
-        }
-    }
-}
-
-private fun formatSyncStripText(
-    syncUiState: GitHubSyncUiState,
-    syncTimeFormatter: SimpleDateFormat
-): String {
-    return when {
-        syncUiState.isSyncing -> "正在与 ${syncUiState.config.repoDisplayName} 同步..."
-        !syncUiState.lastError.isNullOrBlank() -> "同步失败：${syncUiState.lastError}"
-        !syncUiState.lastResultMessage.isNullOrBlank() -> syncUiState.lastResultMessage
-        syncUiState.lastSyncAtMillis > 0L -> "已开启同步 · 上次 ${syncTimeFormatter.format(Date(syncUiState.lastSyncAtMillis))}"
-        else -> "已绑定 ${syncUiState.config.repoDisplayName} · 点击右侧可立即同步"
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = "去查看",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = QpColors.StatusCancelRed
+        )
     }
 }
 
@@ -1443,11 +1321,7 @@ private fun LogTimelineList(
 }
 
 @Composable
-private fun EmptyLogStateCard(
-    syncUiState: GitHubSyncUiState,
-    onQuickSyncNow: () -> Unit,
-    onOpenGitHubSync: () -> Unit
-) {
+private fun EmptyLogStateCard() {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1484,24 +1358,6 @@ private fun EmptyLogStateCard(
                 color = QpColors.TextSecondary,
                 textAlign = TextAlign.Center
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            if (syncUiState.config.isConfigured) {
-                Button(
-                    onClick = onQuickSyncNow,
-                    enabled = !syncUiState.isSyncing,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = QpColors.AccentInkBlue)
-                ) {
-                    Text(if (syncUiState.isSyncing) "正在同步..." else "从 GitHub 拉取其他设备日志")
-                }
-            } else {
-                OutlinedButton(
-                    onClick = onOpenGitHubSync,
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("配置 GitHub 多设备日志同步", color = QpColors.AccentInkBlue)
-                }
-            }
         }
     }
 }

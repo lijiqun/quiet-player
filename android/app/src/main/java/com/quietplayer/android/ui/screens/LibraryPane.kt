@@ -40,12 +40,12 @@ import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -385,6 +385,95 @@ fun LibraryPane(
                 )
             }
         } else {
+            @Composable
+            fun LibraryActionMenu() {
+                DropdownMenu(
+                    expanded = showAddMenu,
+                    onDismissRequest = { showAddMenu = false },
+                    containerColor = QpColors.SurfaceIvory
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("新建文件夹", color = QpColors.TextPrimary) },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, tint = QpColors.AccentAmberGold)
+                        },
+                        onClick = {
+                            showAddMenu = false
+                            newFolderName = ""
+                            showNewFolderDialog = true
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("导入音频文件", color = QpColors.TextPrimary) },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.AudioFile, contentDescription = null, tint = QpColors.AccentInkBlue)
+                        },
+                        onClick = {
+                            showAddMenu = false
+                            onImportAudioFiles()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("导入整个文件夹", color = QpColors.TextPrimary) },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.Folder, contentDescription = null, tint = QpColors.AccentAmberGold)
+                        },
+                        onClick = {
+                            showAddMenu = false
+                            onImportFolderTree()
+                        }
+                    )
+                    if (selectablePaths.isNotEmpty()) {
+                        DropdownMenuItem(
+                            text = { Text("批量选择 / 删除", color = QpColors.TextPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Checklist, contentDescription = null, tint = QpColors.AccentInkBlue)
+                            },
+                            onClick = {
+                                showAddMenu = false
+                                selectedPaths = emptySet()
+                                onSelectionModeChange(true)
+                            }
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("GitHub 日志同步", color = QpColors.TextPrimary) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.CloudSync, contentDescription = null, tint = QpColors.AccentInkBlue)
+                        },
+                        onClick = {
+                            showAddMenu = false
+                            onOpenGitHubSync()
+                        }
+                    )
+                    HorizontalDivider(
+                        color = QpColors.DividerStroke,
+                        thickness = 0.8.dp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "同步并退出",
+                                color = QpColors.StatusCancelRed,
+                                fontWeight = FontWeight.Medium
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ExitToApp,
+                                contentDescription = null,
+                                tint = QpColors.StatusCancelRed
+                            )
+                        },
+                        onClick = {
+                            showAddMenu = false
+                            onExitApp()
+                        }
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -397,39 +486,56 @@ fun LibraryPane(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (currentFolderPath.isEmpty()) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_brand_logo),
-                        contentDescription = "静听",
-                        modifier = Modifier
-                            .size(if (isCompactTablet) 34.dp else 40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                    ) {
-                        Text(
-                            text = "静听",
-                            fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            lineHeight = 20.sp,
-                            color = QpColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (appVersionName.isNotBlank()) {
-                            Text(
-                                text = "v$appVersionName",
-                                fontSize = 11.sp,
-                                lineHeight = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = QpColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                    Box(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { showAddMenu = true }
+                                .padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_brand_logo),
+                                contentDescription = "静听菜单",
+                                modifier = Modifier
+                                    .size(if (isCompactTablet) 34.dp else 40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                             )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "静听",
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 18.sp,
+                                        lineHeight = 20.sp,
+                                        color = QpColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "展开菜单",
+                                        tint = QpColors.TextSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                if (appVersionName.isNotBlank()) {
+                                    Text(
+                                        text = "v$appVersionName",
+                                        fontSize = 11.sp,
+                                        lineHeight = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = QpColors.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
+                        LibraryActionMenu()
                     }
                 } else {
                     IconButton(
@@ -442,17 +548,43 @@ fun LibraryPane(
                             tint = QpColors.TextPrimary
                         )
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = currentFolderPath.substringAfterLast('/'),
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        color = QpColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showAddMenu = true }
+                                .padding(horizontal = 4.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_brand_logo),
+                                contentDescription = "静听菜单",
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                            )
+                            Spacer(modifier = Modifier.width(7.dp))
+                            Text(
+                                text = currentFolderPath.substringAfterLast('/'),
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 19.sp,
+                                color = QpColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "展开菜单",
+                                tint = QpColors.TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        LibraryActionMenu()
+                    }
                 }
 
                 // Wi-Fi Transfer Pill
@@ -498,127 +630,6 @@ fun LibraryPane(
                         tint = QpColors.AccentInkBlue,
                         modifier = Modifier.size(19.dp)
                     )
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                // Add & Batch Select Menu
-                Box {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(QpColors.ContainerLinen.copy(alpha = 0.72f))
-                            .border(1.dp, QpColors.DividerStroke, CircleShape)
-                            .clickable { showAddMenu = true },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "菜单",
-                            tint = QpColors.TextPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = showAddMenu,
-                        onDismissRequest = { showAddMenu = false },
-                        containerColor = QpColors.SurfaceIvory
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("新建文件夹", color = QpColors.TextPrimary) },
-                            leadingIcon = {
-                                Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, tint = QpColors.AccentAmberGold)
-                            },
-                            onClick = {
-                                showAddMenu = false
-                                newFolderName = ""
-                                showNewFolderDialog = true
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("导入音频文件", color = QpColors.TextPrimary) },
-                            leadingIcon = {
-                                Icon(Icons.Outlined.AudioFile, contentDescription = null, tint = QpColors.AccentInkBlue)
-                            },
-                            onClick = {
-                                showAddMenu = false
-                                onImportAudioFiles()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("导入整个文件夹", color = QpColors.TextPrimary) },
-                            leadingIcon = {
-                                Icon(Icons.Outlined.Folder, contentDescription = null, tint = QpColors.AccentAmberGold)
-                            },
-                            onClick = {
-                                showAddMenu = false
-                                onImportFolderTree()
-                            }
-                        )
-                        if (selectablePaths.isNotEmpty()) {
-                            DropdownMenuItem(
-                                text = { Text("批量选择 / 删除", color = QpColors.TextPrimary) },
-                                leadingIcon = {
-                                    Icon(Icons.Outlined.Checklist, contentDescription = null, tint = QpColors.AccentInkBlue)
-                                },
-                                onClick = {
-                                    showAddMenu = false
-                                    selectedPaths = emptySet()
-                                    onSelectionModeChange(true)
-                                }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("GitHub 日志同步", color = QpColors.TextPrimary) },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.CloudSync, contentDescription = null, tint = QpColors.AccentInkBlue)
-                            },
-                            onClick = {
-                                showAddMenu = false
-                                onOpenGitHubSync()
-                            }
-                        )
-                        HorizontalDivider(
-                            color = QpColors.DividerStroke,
-                            thickness = 0.8.dp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "同步并退出",
-                                    color = QpColors.StatusCancelRed,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.ExitToApp,
-                                    contentDescription = null,
-                                    tint = QpColors.StatusCancelRed
-                                )
-                            },
-                            onClick = {
-                                showAddMenu = false
-                                onExitApp()
-                            }
-                        )
-                        if (appVersionName.isNotBlank()) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "静听 v$appVersionName",
-                                        fontSize = 12.sp,
-                                        color = QpColors.TextSecondary
-                                    )
-                                },
-                                enabled = false,
-                                onClick = {}
-                            )
-                        }
-                    }
                 }
             }
         }
