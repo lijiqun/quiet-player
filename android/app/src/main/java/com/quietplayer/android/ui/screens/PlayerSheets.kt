@@ -38,7 +38,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,10 +82,15 @@ fun SleepTimerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val cfg = LocalConfiguration.current
     val isTabletWide = cfg.screenWidthDp >= 720
+    val presets = listOf(1, 2, 3, 5)
+    var userCancelled by remember { mutableStateOf(false) }
     val activeEpisodeCount = when (sleepTimerMode) {
         is SleepTimerMode.AfterEpisodes -> sleepTimerMode.remaining
         else -> defaultEpisodes
     }
+    val isCustomSelected = sleepTimerMode is SleepTimerMode.AfterEpisodes &&
+        sleepTimerMode.remaining == activeEpisodeCount &&
+        activeEpisodeCount !in presets
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -111,7 +120,14 @@ fun SleepTimerSheet(
                     fontWeight = FontWeight.Bold,
                     color = QpColors.TextPrimary
                 )
-                TextButton(onClick = onDismiss) {
+                TextButton(
+                    onClick = {
+                        if (!sleepTimerMode.isActive && !userCancelled) {
+                            onSelectEpisodes(activeEpisodeCount)
+                        }
+                        onDismiss()
+                    }
+                ) {
                     Text(
                         text = "完成",
                         fontSize = 15.sp,
@@ -156,7 +172,10 @@ fun SleepTimerSheet(
                         color = QpColors.StatusCancelRed,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { onCancelTimer() }
+                            .clickable {
+                                userCancelled = true
+                                onCancelTimer()
+                            }
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
@@ -165,13 +184,12 @@ fun SleepTimerSheet(
             // Episode Section
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "按集定时（推荐）",
+                    text = "按集定时",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     color = QpColors.TextSecondary
                 )
 
-                val presets = listOf(1, 2, 3, 5)
                 if (isTabletWide) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -187,6 +205,7 @@ fun SleepTimerSheet(
                                 compact = true,
                                 modifier = Modifier.weight(1f),
                                 onClick = {
+                                    userCancelled = false
                                     onSelectEpisodes(count)
                                     onDismiss()
                                 }
@@ -210,6 +229,7 @@ fun SleepTimerSheet(
                                         selected = isSelected,
                                         modifier = Modifier.weight(1f),
                                         onClick = {
+                                            userCancelled = false
                                             onSelectEpisodes(count)
                                             onDismiss()
                                         }
@@ -221,20 +241,28 @@ fun SleepTimerSheet(
                 }
 
                 // Custom Stepper Card
+                val customBg = if (isCustomSelected) QpColors.AccentInkBlueTint else QpColors.SurfaceIvory
+                val customBorderColor = if (isCustomSelected) QpColors.AccentInkBlue else QpColors.DividerStroke
+                val customBorderWidth = if (isCustomSelected) 1.5.dp else 1.dp
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(QpColors.SurfaceIvory)
-                        .border(1.dp, QpColors.DividerStroke, RoundedCornerShape(16.dp))
+                        .background(customBg)
+                        .border(customBorderWidth, customBorderColor, RoundedCornerShape(16.dp))
+                        .clickable {
+                            userCancelled = false
+                            onSelectEpisodes(activeEpisodeCount)
+                            onDismiss()
+                        }
                         .padding(horizontal = 16.dp, vertical = if (isTabletWide) 9.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "自定义集数",
                         fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = QpColors.TextPrimary,
+                        fontWeight = if (isCustomSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isCustomSelected) QpColors.AccentInkBlue else QpColors.TextPrimary,
                         modifier = Modifier.weight(1f)
                     )
 
@@ -247,7 +275,10 @@ fun SleepTimerSheet(
                                 .size(34.dp)
                                 .clip(CircleShape)
                                 .border(1.4.dp, QpColors.AccentInkBlue, CircleShape)
-                                .clickable { onAdjustEpisodes(-1) },
+                                .clickable {
+                                    userCancelled = false
+                                    onAdjustEpisodes(-1)
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -262,7 +293,7 @@ fun SleepTimerSheet(
                             text = "$activeEpisodeCount 集",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
-                            color = QpColors.TextPrimary
+                            color = if (isCustomSelected) QpColors.AccentInkBlue else QpColors.TextPrimary
                         )
 
                         Box(
@@ -270,7 +301,10 @@ fun SleepTimerSheet(
                                 .size(34.dp)
                                 .clip(CircleShape)
                                 .border(1.4.dp, QpColors.AccentInkBlue, CircleShape)
-                                .clickable { onAdjustEpisodes(1) },
+                                .clickable {
+                                    userCancelled = false
+                                    onAdjustEpisodes(1)
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -313,6 +347,7 @@ fun SleepTimerSheet(
                                 .background(QpColors.SurfaceIvory)
                                 .border(1.dp, QpColors.DividerStroke, CircleShape)
                                 .clickable {
+                                    userCancelled = false
                                     onSelectMinutes(mins)
                                     onDismiss()
                                 }
@@ -683,7 +718,14 @@ fun SortOptionSheet(
                     fontWeight = FontWeight.Bold,
                     color = QpColors.TextPrimary
                 )
-                TextButton(onClick = onDismiss) {
+                TextButton(
+                    onClick = {
+                        if (!sleepTimerMode.isActive && !userCancelled) {
+                            onSelectEpisodes(activeEpisodeCount)
+                        }
+                        onDismiss()
+                    }
+                ) {
                     Text(
                         text = "完成",
                         fontSize = 15.sp,
