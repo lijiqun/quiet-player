@@ -2,19 +2,11 @@ package com.quietplayer.android.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,12 +23,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.quietplayer.android.model.SleepTimerMode
-import com.quietplayer.android.model.formatCountdownSeconds
 import com.quietplayer.android.ui.theme.QpColors
 
 @Composable
@@ -98,8 +86,6 @@ fun WaveformIcon(
 
 @Composable
 fun BookCoverArtwork(
-    sleepTimerMode: SleepTimerMode,
-    sleepRemainingSeconds: Int,
     compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -177,44 +163,6 @@ fun BookCoverArtwork(
                     topLeft = Offset(arcCenter.x - radius, arcCenter.y - radius),
                     size = Size(radius * 2f, radius * 2f),
                     style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                )
-            }
-        }
-
-        val badgeText: String? = when (sleepTimerMode) {
-            SleepTimerMode.Off -> null
-            is SleepTimerMode.AfterEpisodes -> "播完剩余 ${sleepTimerMode.remaining} 集后自动停止"
-            is SleepTimerMode.AfterMinutes -> "定时停止 · ${formatCountdownSeconds(sleepRemainingSeconds)}"
-        }
-
-        if (badgeText != null) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(
-                        bottom = if (compact) 10.dp else 18.dp,
-                        start = if (compact) 10.dp else 16.dp,
-                        end = if (compact) 10.dp else 16.dp
-                    )
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                    .padding(
-                        horizontal = if (compact) 10.dp else 14.dp,
-                        vertical = if (compact) 5.dp else 7.dp
-                    ),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CrescentMoonIcon(
-                    modifier = Modifier.size(if (compact) 11.dp else 13.dp),
-                    color = QpColors.AccentAmberGoldLight
-                )
-                Spacer(modifier = Modifier.width(if (compact) 5.dp else 7.dp))
-                Text(
-                    text = badgeText,
-                    color = Color.White,
-                    fontSize = if (compact) 11.sp else 12.sp,
-                    fontWeight = FontWeight.Medium
                 )
             }
         }

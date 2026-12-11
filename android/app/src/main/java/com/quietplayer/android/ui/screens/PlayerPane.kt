@@ -140,8 +140,14 @@ fun PlayerPane(
         contentAlignment = Alignment.Center
     ) {
         val compactTablet = isEmbeddedPane
+        val sleepBadgeText: String? = when (val mode = playbackState.sleepTimerMode) {
+            SleepTimerMode.Off -> null
+            is SleepTimerMode.AfterEpisodes -> "播完剩余 ${mode.remaining} 集后自动停止"
+            is SleepTimerMode.AfterMinutes -> "定时停止 · ${formatCountdownSeconds(playbackState.sleepRemainingSeconds)}"
+        }
+        val coverHeightReserve = if (sleepBadgeText != null) 332.dp else 296.dp
         val coverSize = minOf(
-            (maxHeight - 296.dp).coerceIn(112.dp, 220.dp),
+            (maxHeight - coverHeightReserve).coerceIn(112.dp, 220.dp),
             (maxWidth * 0.46f).coerceIn(112.dp, 220.dp)
         )
         val needFallbackScroll = if (compactTablet) maxHeight < 420.dp else true
@@ -226,20 +232,30 @@ fun PlayerPane(
             }
 
             if (compactTablet) {
+                if (sleepBadgeText != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SleepTimerBannerPill(
+                        text = sleepBadgeText,
+                        onClick = onOpenSleepSheet
+                    )
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 BookCoverArtwork(
-                    sleepTimerMode = playbackState.sleepTimerMode,
-                    sleepRemainingSeconds = playbackState.sleepRemainingSeconds,
                     compact = coverSize < 175.dp,
                     modifier = Modifier.size(coverSize)
                 )
                 Spacer(modifier = Modifier.height(14.dp))
             } else {
                 Spacer(modifier = Modifier.weight(0.5f, fill = true))
+                if (sleepBadgeText != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SleepTimerBannerPill(
+                        text = sleepBadgeText,
+                        onClick = onOpenSleepSheet
+                    )
+                }
                 Spacer(modifier = Modifier.height(14.dp))
                 BookCoverArtwork(
-                    sleepTimerMode = playbackState.sleepTimerMode,
-                    sleepRemainingSeconds = playbackState.sleepRemainingSeconds,
                     modifier = Modifier
                         .fillMaxWidth(0.76f)
                         .widthIn(max = 300.dp)
@@ -683,5 +699,36 @@ private fun QpCircleSlider(
                 center = Offset(thumbX, centerY)
             )
         }
+    }
+}
+
+@Composable
+private fun SleepTimerBannerPill(
+    text: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(QpColors.SurfaceIvory)
+            .border(1.dp, QpColors.AccentAmberGold.copy(alpha = 0.45f), CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        CrescentMoonIcon(
+            modifier = Modifier.size(13.dp),
+            color = QpColors.AccentAmberGold
+        )
+        Text(
+            text = text,
+            color = QpColors.AccentInkBlue,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
