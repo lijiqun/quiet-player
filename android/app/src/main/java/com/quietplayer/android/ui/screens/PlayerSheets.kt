@@ -718,14 +718,7 @@ fun SortOptionSheet(
                     fontWeight = FontWeight.Bold,
                     color = QpColors.TextPrimary
                 )
-                TextButton(
-                    onClick = {
-                        if (!sleepTimerMode.isActive && !userCancelled) {
-                            onSelectEpisodes(activeEpisodeCount)
-                        }
-                        onDismiss()
-                    }
-                ) {
+                TextButton(onClick = onDismiss) {
                     Text(
                         text = "完成",
                         fontSize = 15.sp,
