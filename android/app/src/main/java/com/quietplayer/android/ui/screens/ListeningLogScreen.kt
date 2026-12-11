@@ -419,7 +419,7 @@ fun ListeningLogScreen(
                             SearchInputBox(
                                 query = searchQuery,
                                 onQueryChange = { searchQuery = it },
-                                placeholder = "搜索曲名、文件夹或设备…"
+                                placeholder = "搜索曲名、目录或设备…"
                             )
 
                             Row(
@@ -855,7 +855,7 @@ fun ListeningLogScreen(
                             SearchInputBox(
                                 query = searchQuery,
                                 onQueryChange = { searchQuery = it },
-                                placeholder = "搜索曲目名称、目录或设备…"
+                                placeholder = "搜索曲名、目录或设备…"
                             )
                         }
                     }
@@ -924,7 +924,7 @@ fun ListeningLogScreen(
                 Text("清空收听日志", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
             },
             text = {
-                Text("确定要清空全部收听记录吗？（不会删除音频文件和各单集的播放进度）")
+                Text("清空全部收听记录？（不删音频和进度）")
             },
             confirmButton = {
                 Button(
@@ -953,7 +953,7 @@ fun ListeningLogScreen(
                 Text("删除这条日志", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
             },
             text = {
-                Text("确定要删除「${target.title}」的这条收听记录吗？")
+                Text("删除「${target.title}」这条记录？")
             },
             confirmButton = {
                 Button(
@@ -1270,13 +1270,13 @@ private fun LogTimelineList(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "没有符合条件的收听记录",
+                    text = "无匹配记录",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = QpColors.TextPrimary
                 )
                 Text(
-                    text = "试试清空关键词或切换年份、文件夹筛选",
+                    text = "试试调整筛选条件或清空搜索",
                     fontSize = 12.5.sp,
                     color = QpColors.TextSecondary,
                     textAlign = TextAlign.Center
@@ -1368,7 +1368,7 @@ private fun LogTimelineList(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "共 $totalMatchedCount 条记录 · 更多历史可按日期筛选",
+                        text = "共 $totalMatchedCount 条记录 · 按日期查看历史",
                         fontSize = 12.sp,
                         color = QpColors.TextSecondary
                     )
@@ -1430,7 +1430,7 @@ private fun EmptyLogStateCard() {
                 color = QpColors.TextPrimary
             )
             Text(
-                text = "开始播放音频后，这里会自动按年、月、日记录每次收听的时间和进度，方便你随时找回之前的位置。",
+                text = "播放音频后将在此自动记录进度",
                 fontSize = 13.sp,
                 color = QpColors.TextSecondary,
                 textAlign = TextAlign.Center

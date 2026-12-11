@@ -355,7 +355,7 @@ private fun QuietPlayerRoot(
             return
         }
         val unlockHint = playbackState.statusBanner?.takeIf { it.isNotBlank() }
-            ?: "上次已按睡眠定时停止，请使用系统解锁继续播放"
+            ?: "已触发睡眠定时，请解锁后播放"
         onRequestSystemUnlock(
             unlockHint,
             {
@@ -418,9 +418,9 @@ private fun QuietPlayerRoot(
             scope.launch {
                 val res = app.libraryRepository.importAudioUris(uris, currentFolderPath)
                 val msg = if (res.errors.isEmpty()) {
-                    "已成功导入 ${res.importedCount} 个音频文件"
+                    "已导入 ${res.importedCount} 个音频"
                 } else {
-                    "成功导入 ${res.importedCount} 个；部分跳过：${res.errors.take(2).joinToString("；")}"
+                    "已导入 ${res.importedCount} 个；部分跳过：${res.errors.take(2).joinToString("；")}"
                 }
                 snackbarHostState.showSnackbar(msg)
             }
@@ -434,7 +434,7 @@ private fun QuietPlayerRoot(
             scope.launch {
                 val res = app.libraryRepository.importFolderTree(treeUri, currentFolderPath)
                 val msg = if (res.errors.isEmpty()) {
-                    "已导入文件夹内 ${res.importedCount} 个音频文件"
+                    "已导入 ${res.importedCount} 个音频"
                 } else {
                     "已导入 ${res.importedCount} 个；部分失败：${res.errors.take(2).joinToString("；")}"
                 }
@@ -855,7 +855,7 @@ private fun QuietPlayerRoot(
         AlertDialog(
             onDismissRequest = {},
             containerColor = QpColors.SurfaceIvory,
-            title = { Text("正在同步并退出") },
+            title = { Text("同步退出") },
             text = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -866,7 +866,7 @@ private fun QuietPlayerRoot(
                         strokeWidth = 2.4.dp,
                         color = QpColors.AccentInkBlue
                     )
-                    Text("正在把最新日志和进度上传到 GitHub（最多等待 8 秒）…")
+                    Text("正在同步，请稍候…")
                 }
             },
             confirmButton = {
@@ -877,7 +877,7 @@ private fun QuietPlayerRoot(
                         onTerminateActivity()
                     }
                 ) {
-                    Text("跳过并直接退出", color = QpColors.TextSecondary)
+                    Text("直接退出", color = QpColors.TextSecondary)
                 }
             }
         )

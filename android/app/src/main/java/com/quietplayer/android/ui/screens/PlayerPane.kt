@@ -110,7 +110,7 @@ fun PlayerPane(
                     color = QpColors.TextPrimary
                 )
                 Text(
-                    text = "从左侧选择一首音频开始播放，或通过「Wi-Fi 传书」导入你的有声书与课程。",
+                    text = "从左侧选择音频播放，或通过 Wi-Fi 传书导入",
                     fontSize = 14.sp,
                     color = QpColors.TextSecondary,
                     textAlign = TextAlign.Center
@@ -192,7 +192,7 @@ fun PlayerPane(
                             containerColor = QpColors.SurfaceIvory
                         ) {
                             DropdownMenuItem(
-                                text = { Text("睡眠定时（播完 N 集）") },
+                                text = { Text("睡眠定时") },
                                 onClick = {
                                     showMoreMenu = false
                                     onOpenSleepSheet()
@@ -206,7 +206,7 @@ fun PlayerPane(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("当前目录队列") },
+                                text = { Text("播放队列") },
                                 onClick = {
                                     showMoreMenu = false
                                     onOpenQueueSheet()

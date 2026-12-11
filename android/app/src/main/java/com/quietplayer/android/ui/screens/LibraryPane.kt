@@ -379,7 +379,7 @@ fun LibraryPane(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "提示：点击或沿左侧勾选区上下拖动，可快速连续选择",
+                    text = "点击或沿左侧上下拖动多选",
                     fontSize = 12.sp,
                     color = QpColors.TextSecondary
                 )
@@ -393,7 +393,7 @@ fun LibraryPane(
                     containerColor = QpColors.SurfaceIvory
                 ) {
                     DropdownMenuItem(
-                        text = { Text("新建文件夹", color = QpColors.TextPrimary) },
+                        text = { Text("新建目录", color = QpColors.TextPrimary) },
                         leadingIcon = {
                             Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, tint = QpColors.AccentAmberGold)
                         },
@@ -404,7 +404,7 @@ fun LibraryPane(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("导入音频文件", color = QpColors.TextPrimary) },
+                        text = { Text("导入音频", color = QpColors.TextPrimary) },
                         leadingIcon = {
                             Icon(Icons.Outlined.AudioFile, contentDescription = null, tint = QpColors.AccentInkBlue)
                         },
@@ -414,7 +414,7 @@ fun LibraryPane(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("导入整个文件夹", color = QpColors.TextPrimary) },
+                        text = { Text("导入目录", color = QpColors.TextPrimary) },
                         leadingIcon = {
                             Icon(Icons.Outlined.Folder, contentDescription = null, tint = QpColors.AccentAmberGold)
                         },
@@ -425,7 +425,7 @@ fun LibraryPane(
                     )
                     if (selectablePaths.isNotEmpty()) {
                         DropdownMenuItem(
-                            text = { Text("批量选择 / 删除", color = QpColors.TextPrimary) },
+                            text = { Text("批量管理", color = QpColors.TextPrimary) },
                             leadingIcon = {
                                 Icon(Icons.Outlined.Checklist, contentDescription = null, tint = QpColors.AccentInkBlue)
                             },
@@ -437,7 +437,7 @@ fun LibraryPane(
                         )
                     }
                     DropdownMenuItem(
-                        text = { Text("GitHub 日志同步", color = QpColors.TextPrimary) },
+                        text = { Text("云端同步", color = QpColors.TextPrimary) },
                         leadingIcon = {
                             Icon(Icons.Rounded.CloudSync, contentDescription = null, tint = QpColors.AccentInkBlue)
                         },
@@ -454,7 +454,7 @@ fun LibraryPane(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                text = "同步并退出",
+                                text = "同步退出",
                                 color = QpColors.StatusCancelRed,
                                 fontWeight = FontWeight.Medium
                             )
@@ -587,28 +587,21 @@ fun LibraryPane(
                     }
                 }
 
-                // Wi-Fi Transfer Pill
-                Row(
+                // Wi-Fi Transfer Icon Button
+                Box(
                     modifier = Modifier
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(QpColors.ContainerLinen.copy(alpha = 0.72f))
                         .border(1.dp, QpColors.DividerStroke, CircleShape)
-                        .clickable(onClick = onOpenWiFiTransfer)
-                        .padding(horizontal = 11.dp, vertical = if (isCompactTablet) 6.dp else 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .clickable(onClick = onOpenWiFiTransfer),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Wifi,
-                        contentDescription = null,
+                        contentDescription = "Wi-Fi 传书",
                         tint = QpColors.AccentInkBlue,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = "Wi-Fi 传书",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = QpColors.TextPrimary
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 
@@ -938,7 +931,7 @@ fun LibraryPane(
                 Text("确认批量删除", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
             },
             text = {
-                Text("确定要删除已选中的 ${selectedPaths.size} 个项目吗？（如果选中了文件夹，文件夹内所有音频将一并删除且不可恢复）")
+                Text("删除已选的 ${selectedPaths.size} 项？文件夹内音频将一并删除且不可恢复。")
             },
             confirmButton = {
                 Button(
@@ -1024,7 +1017,7 @@ fun LibraryPane(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("进入批量选择", color = QpColors.AccentInkBlue, modifier = Modifier.fillMaxWidth())
+                        Text("批量选择", color = QpColors.AccentInkBlue, modifier = Modifier.fillMaxWidth())
                     }
                     if (!target.isDirectory) {
                         val trackObj = listing.tracks.firstOrNull { it.relativePath == target.relativePath }
@@ -1636,7 +1629,7 @@ private fun EmptyLibraryCard(
             color = QpColors.TextPrimary
         )
         Text(
-            text = "点击右上角「Wi-Fi 传书」从电脑批量上传，或直接从本机导入音频和整个文件夹。",
+            text = "可通过 Wi-Fi 传书或本机导入添加音频",
             fontSize = 13.sp,
             color = QpColors.TextSecondary,
             textAlign = TextAlign.Center
@@ -1660,7 +1653,7 @@ private fun EmptyLibraryCard(
             }
         }
         TextButton(onClick = onImportFolderTree) {
-            Text("或导入本机整个文件夹", fontSize = 13.sp, color = QpColors.TextSecondary)
+            Text("导入目录", fontSize = 13.sp, color = QpColors.TextSecondary)
         }
     }
 }

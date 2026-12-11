@@ -165,7 +165,7 @@ fun SleepTimerSheet(
             // Episode Section
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "按集数自动停止（推荐）",
+                    text = "按集定时（推荐）",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     color = QpColors.TextSecondary
@@ -182,7 +182,7 @@ fun SleepTimerSheet(
                                 sleepTimerMode.remaining == count
                             EpisodeOptionCard(
                                 title = if (count == 1) "播完本集 (1集)" else "播完 $count 集",
-                                subtitle = if (count == 1) "当前集结束即停" else "含当前正在播",
+                                subtitle = if (count == 1) "当前集结束即停" else "含当前集",
                                 selected = isSelected,
                                 compact = true,
                                 modifier = Modifier.weight(1f),
@@ -206,7 +206,7 @@ fun SleepTimerSheet(
                                         sleepTimerMode.remaining == count
                                     EpisodeOptionCard(
                                         title = if (count == 1) "播完本集 (1集)" else "播完 $count 集",
-                                        subtitle = if (count == 1) "当前这集结束即停" else "含当前正在播的这集",
+                                        subtitle = if (count == 1) "当前集结束即停" else "含当前集",
                                         selected = isSelected,
                                         modifier = Modifier.weight(1f),
                                         onClick = {
@@ -284,7 +284,7 @@ fun SleepTimerSheet(
                 }
 
                 Text(
-                    text = "播完最后 1 集后会自动停在下一集开头，下次打开无缝续听",
+                    text = "播完自动停在下一集开头",
                     fontSize = 12.sp,
                     color = QpColors.TextSecondary,
                     modifier = Modifier.padding(horizontal = 2.dp)
@@ -294,7 +294,7 @@ fun SleepTimerSheet(
             // Minute Countdown Section
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "按分钟倒计时（到期渐弱停止）",
+                    text = "按分钟倒计时",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     color = QpColors.TextSecondary
@@ -458,7 +458,7 @@ fun PlaybackSpeedSheet(
             }
 
             Text(
-                text = "常用倍速（自动切集时会保持当前倍速）",
+                text = "常用倍速（切集自动保留）",
                 fontSize = 13.sp,
                 color = QpColors.TextSecondary
             )
@@ -538,7 +538,7 @@ fun QueueSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "当前目录队列（${playbackState.queue.size}）",
+                    text = "播放队列（${playbackState.queue.size}）",
                     fontFamily = FontFamily.Serif,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
@@ -737,7 +737,7 @@ fun SortOptionSheet(
             // Field options
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "排序属性（同时作用于播放队列顺序）",
+                    text = "排序方式（同步作用于队列）",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     color = QpColors.TextSecondary

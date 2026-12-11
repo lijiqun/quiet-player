@@ -132,7 +132,7 @@ fun WiFiTransferScreen(
                 }
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Wi-Fi 无线传书",
+                    text = "Wi-Fi 传书",
                     fontFamily = FontFamily.Serif,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
@@ -172,7 +172,7 @@ fun WiFiTransferScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "实时传输记录（本次已接收 ${serverState.uploadedCount} 个文件）",
+                            text = "传输记录（已收 ${serverState.uploadedCount} 项）",
                             fontSize = 13.sp,
                             color = QpColors.TextSecondary,
                             modifier = Modifier.padding(horizontal = 4.dp)
@@ -188,7 +188,7 @@ fun WiFiTransferScreen(
                             if (serverState.logs.isEmpty()) {
                                 item(key = "empty_logs") {
                                     Text(
-                                        text = "暂无传输记录，电脑上传文件后会实时显示在这里",
+                                        text = "暂无记录，上传后会显示在这里",
                                         fontSize = 13.sp,
                                         color = QpColors.TextSecondary,
                                         modifier = Modifier.padding(18.dp)
@@ -233,7 +233,7 @@ fun WiFiTransferScreen(
                     item(key = "logs_card") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "实时传输记录（本次已接收 ${serverState.uploadedCount} 个文件）",
+                                text = "传输记录（已收 ${serverState.uploadedCount} 项）",
                                 fontSize = 13.sp,
                                 color = QpColors.TextSecondary,
                                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -248,7 +248,7 @@ fun WiFiTransferScreen(
                             ) {
                                 if (serverState.logs.isEmpty()) {
                                     Text(
-                                        text = "暂无传输记录，电脑上传文件后会实时显示在这里",
+                                        text = "暂无记录，上传后会显示在这里",
                                         fontSize = 13.sp,
                                         color = QpColors.TextSecondary,
                                         modifier = Modifier.padding(18.dp)
@@ -306,7 +306,7 @@ private fun WiFiServerControlCard(
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = if (serverState.isRunning) "局域网传书已开启" else "局域网传书未开启",
+                text = if (serverState.isRunning) "服务已开启" else "服务已关闭",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = QpColors.TextPrimary,
@@ -357,7 +357,7 @@ private fun WiFiServerControlCard(
                     .height(if (compact) 42.dp else 48.dp)
             ) {
                 Text(
-                    text = if (copied) "已复制 HTTP 地址" else "复制 HTTP 地址",
+                    text = if (copied) "已复制地址" else "复制地址",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = QpColors.SurfaceIvory
@@ -374,7 +374,7 @@ private fun WiFiServerControlCard(
         }
 
         Text(
-            text = "开启传书期间将保持屏幕常亮，支持电脑浏览器建文件夹并拖拽上传整文件夹",
+            text = "传书期间屏幕常亮，支持拖拽整文件夹上传",
             fontSize = 12.sp,
             lineHeight = 18.sp,
             color = QpColors.TextSecondary
@@ -393,9 +393,9 @@ private fun WiFiStepsCard(compact: Boolean) {
             .padding(if (compact) 14.dp else 18.dp),
         verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp)
     ) {
-        StepLine(number = "1", text = "确保手机/平板与电脑连接同一个 Wi-Fi 网络")
-        StepLine(number = "2", text = "在电脑浏览器输入上方 http:// 地址")
-        StepLine(number = "3", text = "在网页中可新建文件夹、上传单曲或拖拽整个音频文件夹")
+        StepLine(number = "1", text = "手机/平板与电脑连接同一 Wi-Fi")
+        StepLine(number = "2", text = "在电脑浏览器打开上方地址")
+        StepLine(number = "3", text = "网页端支持建目录及拖拽上传文件夹")
     }
 }
 

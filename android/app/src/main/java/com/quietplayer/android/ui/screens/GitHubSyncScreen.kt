@@ -212,7 +212,7 @@ fun GitHubSyncScreen(
                 }
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "GitHub 日志同步",
+                    text = "云端同步",
                     fontFamily = FontFamily.Serif,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
@@ -374,7 +374,7 @@ private fun SyncStatusActionCard(
                 val subtitle = if (syncUiState.lastSyncAtMillis > 0L) {
                     "上次同步：${timeFmt.format(Date(syncUiState.lastSyncAtMillis))}"
                 } else {
-                    "按月分片紧凑同步（日常仅同步当月文件，长期不膨胀）"
+                    "按月分片同步，日常仅同步当月"
                 }
                 Text(
                     text = subtitle,
@@ -503,7 +503,7 @@ private fun QuickConfigCodeCard(
             color = QpColors.TextPrimary
         )
         Text(
-            text = "第一台设备配置好后，点「复制配置码」发到另一台设备（微信/QQ），在新设备点「粘贴配置码导入」即可免手输。",
+            text = "在已配置设备复制配置码，到新设备粘贴导入即可",
             fontSize = 12.sp,
             lineHeight = if (compact) 16.sp else 18.sp,
             color = QpColors.TextSecondary
@@ -618,7 +618,7 @@ private fun SyncFormCard(
             OutlinedTextField(
                 value = repoInput,
                 onValueChange = onRepoChange,
-                label = { Text("GitHub 仓库（用户名/仓库名 或 链接）") },
+                label = { Text("GitHub 仓库（用户名/仓库名）") },
                 placeholder = { Text("例如：lijiqun/quietplayer-sync") },
                 singleLine = true,
                 colors = fieldColors,
@@ -629,7 +629,7 @@ private fun SyncFormCard(
         OutlinedTextField(
             value = tokenInput,
             onValueChange = onTokenChange,
-            label = { Text("访问令牌 Token（Fine-grained PAT）") },
+            label = { Text("访问令牌（PAT）") },
             placeholder = { Text("github_pat_...") },
             singleLine = true,
             visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
@@ -653,7 +653,7 @@ private fun SyncFormCard(
             OutlinedTextField(
                 value = filePathInput,
                 onValueChange = onFilePathChange,
-                label = { Text("同步文件前缀（按月自动分片）") },
+                label = { Text("文件前缀（按月分片）") },
                 placeholder = { Text("quietplayer-sync.json") },
                 singleLine = true,
                 colors = fieldColors,
@@ -674,7 +674,7 @@ private fun SyncFormCard(
             OutlinedTextField(
                 value = deviceNameInput,
                 onValueChange = onDeviceNameChange,
-                label = { Text("本机设备名称（用于在日志中区分设备）") },
+                label = { Text("设备名称（用于区分设备）") },
                 placeholder = { Text("例如：主力手机 / vivo Pad") },
                 singleLine = true,
                 colors = fieldColors,
@@ -696,7 +696,7 @@ private fun SyncFormCard(
                     color = QpColors.TextPrimary
                 )
                 Text(
-                    text = "启动应用或切到后台时自动静默合并云端日志与进度",
+                    text = "启停或切集时静默同步",
                     fontSize = 12.sp,
                     color = QpColors.TextSecondary
                 )
@@ -738,15 +738,15 @@ private fun SyncGuideCard(compact: Boolean) {
         verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
     ) {
         Text(
-            text = "GitHub 私有仓库配置简明步骤",
+            text = "配置步骤",
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             color = QpColors.TextPrimary
         )
         Text(
-            text = "1. 在 GitHub 新建一个私有（Private）空仓库，例如 quietplayer-sync，勾选 Initialize with a README（保证已有 main 分支）。\n" +
-                "2. 打开 GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token。\n" +
-                "3. Repository access 选「Only select repositories」并选中该同步仓库；Permissions → Repository permissions → 将「Contents」设为「Read and write」，生成后填入上方即可。",
+            text = "1. 新建 GitHub 私有仓库并勾选 Initialize with a README。\n" +
+                "2. 生成 Fine-grained Token，Repository access 仅选该仓库。\n" +
+                "3. Repository permissions 中将 Contents 设为 Read and write，填入保存即可。",
             fontSize = 12.sp,
             lineHeight = if (compact) 17.sp else 19.sp,
             color = QpColors.TextSecondary
