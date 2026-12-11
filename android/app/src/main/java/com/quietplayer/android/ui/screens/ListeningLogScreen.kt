@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -151,6 +153,13 @@ fun ListeningLogScreen(
 
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.CHINA) }
     val syncError = syncUiState.lastError?.takeIf { syncUiState.config.isConfigured && it.isNotBlank() }
+    var dismissedSyncError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(syncError) {
+        if (syncError == null) {
+            dismissedSyncError = null
+        }
+    }
+    val visibleSyncError = syncError?.takeIf { it != dismissedSyncError }
 
     val todayKey = remember {
         val cal = Calendar.getInstance()
@@ -326,6 +335,10 @@ fun ListeningLogScreen(
                     color = QpColors.TextPrimary,
                     modifier = Modifier.weight(1f)
                 )
+                SyncStatusPillButton(
+                    syncUiState = syncUiState,
+                    onClick = onOpenGitHubSync
+                )
                 if (parsedLogs.isNotEmpty()) {
                     TextButton(onClick = { showClearConfirm = true }) {
                         Text(
@@ -338,10 +351,11 @@ fun ListeningLogScreen(
                 }
             }
 
-            if (syncError != null) {
+            if (visibleSyncError != null) {
                 SyncErrorBanner(
-                    errorMessage = syncError,
-                    onClick = onOpenGitHubSync
+                    errorMessage = visibleSyncError,
+                    onClick = onOpenGitHubSync,
+                    onDismiss = { dismissedSyncError = visibleSyncError }
                 )
             }
 
@@ -962,9 +976,60 @@ fun ListeningLogScreen(
 }
 
 @Composable
+private fun SyncStatusPillButton(
+    syncUiState: GitHubSyncUiState,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(
+                if (syncUiState.config.isConfigured) QpColors.AccentInkBlueTint
+                else QpColors.ContainerLinen.copy(alpha = 0.72f)
+            )
+            .border(
+                width = 1.dp,
+                color = if (syncUiState.config.isConfigured) QpColors.AccentInkBlue.copy(alpha = 0.35f)
+                else QpColors.DividerStroke,
+                shape = CircleShape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (syncUiState.isSyncing) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 1.8.dp,
+                color = QpColors.AccentInkBlue
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.CloudSync,
+                contentDescription = "GitHub 同步",
+                tint = QpColors.AccentInkBlue,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = when {
+                syncUiState.isSyncing -> "同步中"
+                syncUiState.config.isConfigured -> "同步"
+                else -> "云同步"
+            },
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = QpColors.AccentInkBlue
+        )
+    }
+}
+
+@Composable
 private fun SyncErrorBanner(
     errorMessage: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDismiss: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -974,7 +1039,7 @@ private fun SyncErrorBanner(
             .background(QpColors.StatusCancelRed.copy(alpha = 0.08f))
             .border(1.dp, QpColors.StatusCancelRed.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -992,6 +1057,18 @@ private fun SyncErrorBanner(
             fontWeight = FontWeight.SemiBold,
             color = QpColors.StatusCancelRed
         )
+        Spacer(modifier = Modifier.width(4.dp))
+        IconButton(
+            onClick = onDismiss,
+            modifier = Modifier.size(24.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "关闭提示",
+                tint = QpColors.StatusCancelRed.copy(alpha = 0.85f),
+                modifier = Modifier.size(15.dp)
+            )
+        }
     }
 }
 
