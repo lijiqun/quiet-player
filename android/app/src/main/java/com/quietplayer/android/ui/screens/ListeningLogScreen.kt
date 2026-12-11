@@ -164,9 +164,9 @@ fun ListeningLogScreen(
         DayKey(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
     }
 
-    val parsedLogs = remember(logs) {
+    val parsedLogs = remember(logs, trackExists) {
         val cal = Calendar.getInstance()
-        logs.map { entry ->
+        logs.filter { trackExists(it.relativePath) }.map { entry ->
             cal.timeInMillis = entry.lastUpdatedAtMillis
             val dk = DayKey(
                 year = cal.get(Calendar.YEAR),
@@ -333,7 +333,7 @@ fun ListeningLogScreen(
                     syncUiState = syncUiState,
                     onClick = onOpenGitHubSync
                 )
-                if (logs.isNotEmpty()) {
+                if (parsedLogs.isNotEmpty()) {
                     TextButton(onClick = { showClearConfirm = true }) {
                         Text(
                             text = "清空",
@@ -345,7 +345,7 @@ fun ListeningLogScreen(
                 }
             }
 
-            if (logs.isEmpty()) {
+            if (parsedLogs.isEmpty()) {
                 if (syncUiState.config.isConfigured && !isTabletWide) {
                     MobileSyncStrip(
                         syncUiState = syncUiState,

@@ -498,14 +498,17 @@ private fun QuietPlayerRoot(
             )
         } else if (showListeningLog) {
             val resolvedCache = remember(libraryVersion) { mutableMapOf<String, Boolean>() }
-            ListeningLogScreen(
-                logs = listeningLogs,
-                syncUiState = syncUiState,
-                trackExists = { relPath ->
+            val trackExistsChecker = remember(libraryVersion) {
+                { relPath: String ->
                     resolvedCache.getOrPut(relPath) {
                         app.libraryRepository.resolveTrackPath(relPath) != null
                     }
-                },
+                }
+            }
+            ListeningLogScreen(
+                logs = listeningLogs,
+                syncUiState = syncUiState,
+                trackExists = trackExistsChecker,
                 onResumeFromLog = { entry ->
                     val targetTrack = app.libraryRepository.findTrackForSync(entry.relativePath)
                     if (targetTrack != null) {
