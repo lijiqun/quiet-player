@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.util.Collections
@@ -59,7 +60,10 @@ class LibraryRepository(
         val uniqueByFileName: Map<String, String>
     )
 
-    private data class CachedCover(val bitmap: ImageBitmap?)
+    private class CachedCover(
+        val imageBitmap: ImageBitmap?,
+        val jpegBytes: ByteArray?
+    )
 
     @Volatile
     private var cachedTrackIndex: LocalTrackIndex? = null
@@ -516,25 +520,56 @@ class LibraryRepository(
     fun getCachedTrackCover(relativePath: String): Pair<Boolean, ImageBitmap?> {
         val clean = normalizeRelativePath(relativePath)
         val entry = synchronized(trackCoverCache) { trackCoverCache.get(clean) }
-        return if (entry != null) true to entry.bitmap else false to null
+        return if (entry != null) true to entry.imageBitmap else false to null
     }
 
-    suspend fun loadTrackCoverBitmap(relativePath: String): ImageBitmap? = withContext(Dispatchers.IO) {
+    fun getCachedTrackCoverBytes(relativePath: String): Pair<Boolean, ByteArray?> {
         val clean = normalizeRelativePath(relativePath)
-        synchronized(trackCoverCache) { trackCoverCache.get(clean) }?.let { return@withContext it.bitmap }
+        val entry = synchronized(trackCoverCache) { trackCoverCache.get(clean) }
+        return if (entry != null) true to entry.jpegBytes else false to null
+    }
+
+    suspend fun loadTrackCoverBitmap(relativePath: String): ImageBitmap? {
+        return loadTrackCoverEntry(relativePath).imageBitmap
+    }
+
+    suspend fun loadTrackCoverArtworkBytes(relativePath: String): ByteArray? {
+        return loadTrackCoverEntry(relativePath).jpegBytes
+    }
+
+    private suspend fun loadTrackCoverEntry(relativePath: String): CachedCover = withContext(Dispatchers.IO) {
+        val clean = normalizeRelativePath(relativePath)
+        synchronized(trackCoverCache) { trackCoverCache.get(clean) }?.let { return@withContext it }
 
         val file = resolveSafeFile(clean)
         if (file == null || !file.exists() || !file.isFile) {
-            return@withContext null
+            return@withContext CachedCover(null, null)
         }
 
-        val embedded = extractEmbeddedCover(file)?.asImageBitmap()
-        val result = embedded ?: loadFolderCover(file.parentFile, clean.substringBeforeLast('/', ""))
+        val embeddedBitmap = extractEmbeddedCover(file)
+        val entry = if (embeddedBitmap != null) {
+            toCachedCover(embeddedBitmap)
+        } else {
+            loadFolderCoverEntry(file.parentFile, clean.substringBeforeLast('/', ""))
+        }
 
         synchronized(trackCoverCache) {
-            trackCoverCache.put(clean, CachedCover(result))
+            trackCoverCache.put(clean, entry)
         }
-        result
+        entry
+    }
+
+    private fun toCachedCover(bitmap: Bitmap?): CachedCover {
+        if (bitmap == null) return CachedCover(null, null)
+        val imageBitmap = bitmap.asImageBitmap()
+        val jpegBytes = try {
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            out.toByteArray()
+        } catch (_: Throwable) {
+            null
+        }
+        return CachedCover(imageBitmap, jpegBytes)
     }
 
     private fun extractEmbeddedCover(file: File): Bitmap? {
@@ -553,10 +588,10 @@ class LibraryRepository(
         }
     }
 
-    private fun loadFolderCover(parentDir: File?, folderPath: String): ImageBitmap? {
-        synchronized(folderCoverCache) { folderCoverCache.get(folderPath) }?.let { return it.bitmap }
+    private fun loadFolderCoverEntry(parentDir: File?, folderPath: String): CachedCover {
+        synchronized(folderCoverCache) { folderCoverCache.get(folderPath) }?.let { return it }
 
-        var resolved: ImageBitmap? = null
+        var resolvedBmp: Bitmap? = null
         if (parentDir != null && parentDir.exists() && parentDir.isDirectory) {
             val filesByLowerName = parentDir.listFiles()
                 ?.filter { it.isFile && !it.name.startsWith(".") }
@@ -564,18 +599,19 @@ class LibraryRepository(
                 ?: emptyMap()
             for (coverName in AudioFormats.COVER_FILE_NAMES) {
                 val candidate = filesByLowerName[coverName] ?: continue
-                val bmp = decodeSampledBitmapFromFile(candidate, 640)?.asImageBitmap()
+                val bmp = decodeSampledBitmapFromFile(candidate, 640)
                 if (bmp != null) {
-                    resolved = bmp
+                    resolvedBmp = bmp
                     break
                 }
             }
         }
 
+        val entry = toCachedCover(resolvedBmp)
         synchronized(folderCoverCache) {
-            folderCoverCache.put(folderPath, CachedCover(resolved))
+            folderCoverCache.put(folderPath, entry)
         }
-        return resolved
+        return entry
     }
 
     private fun calculateInSampleSize(outWidth: Int, outHeight: Int, maxDim: Int): Int {

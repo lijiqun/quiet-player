@@ -36,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
@@ -80,6 +81,7 @@ class PlaybackEngine(
 
     private var positionPollJob: Job? = null
     private var minuteSleepJob: Job? = null
+    private var artworkLoadJob: Job? = null
     private var serviceStarted = false
     private var handledEndForTrackPath: String? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -118,6 +120,12 @@ class PlaybackEngine(
                 }
             }
         })
+        scope.launch {
+            libraryRepository.libraryVersion.drop(1).collect {
+                val current = _uiState.value.currentTrack ?: return@collect
+                refreshCurrentTrackArtwork(current.relativePath)
+            }
+        }
     }
 
     fun isSleepLocked(): Boolean = _uiState.value.isSleepLocked
@@ -457,6 +465,9 @@ class PlaybackEngine(
             }
         }
 
+        val (coverHit, cachedCoverBytes) = libraryRepository.getCachedTrackCoverBytes(track.relativePath)
+        val initialArtwork = cachedCoverBytes ?: artworkBytes
+
         handledEndForTrackPath = null
         val mediaItem = MediaItem.Builder()
             .setUri(Uri.fromFile(file))
@@ -467,7 +478,7 @@ class PlaybackEngine(
                     .setDisplayTitle(track.title)
                     .setArtist(track.displayFolderName)
                     .setAlbumTitle(track.displayFolderName)
-                    .setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    .setArtworkData(initialArtwork, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
                     .build()
             )
             .build()
@@ -490,6 +501,34 @@ class PlaybackEngine(
         } else {
             exoPlayer.pause()
             _uiState.value = _uiState.value.copy(isPlaying = false)
+        }
+
+        if (!coverHit) {
+            refreshCurrentTrackArtwork(track.relativePath)
+        } else {
+            artworkLoadJob?.cancel()
+            artworkLoadJob = null
+        }
+    }
+
+    private fun refreshCurrentTrackArtwork(trackRelativePath: String) {
+        artworkLoadJob?.cancel()
+        artworkLoadJob = scope.launch {
+            val resolvedBytes = libraryRepository.loadTrackCoverArtworkBytes(trackRelativePath) ?: artworkBytes
+            if (_uiState.value.currentTrack?.relativePath != trackRelativePath) return@launch
+            if (exoPlayer.mediaItemCount <= 0) return@launch
+            val idx = exoPlayer.currentMediaItemIndex
+            if (idx !in 0 until exoPlayer.mediaItemCount) return@launch
+            val existing = exoPlayer.getMediaItemAt(idx)
+            if (existing.mediaId != trackRelativePath) return@launch
+            if (existing.mediaMetadata.artworkData.contentEquals(resolvedBytes)) return@launch
+            val updatedMetadata = existing.mediaMetadata.buildUpon()
+                .setArtworkData(resolvedBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                .build()
+            val updatedItem = existing.buildUpon()
+                .setMediaMetadata(updatedMetadata)
+                .build()
+            exoPlayer.replaceMediaItem(idx, updatedItem)
         }
     }
 
@@ -657,6 +696,8 @@ class PlaybackEngine(
     }
 
     fun shutdownForExit() {
+        artworkLoadJob?.cancel()
+        artworkLoadJob = null
         stopMinuteSleepTimer()
         stopPositionPolling()
         if (_uiState.value.currentTrack != null) {
