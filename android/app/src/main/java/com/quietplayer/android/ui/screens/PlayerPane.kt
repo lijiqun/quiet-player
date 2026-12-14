@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -76,6 +77,7 @@ import kotlin.math.abs
 fun PlayerPane(
     playbackState: PlaybackUiState,
     isEmbeddedPane: Boolean,
+    coverBitmap: ImageBitmap? = null,
     onCollapse: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -241,6 +243,9 @@ fun PlayerPane(
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 BookCoverArtwork(
+                    folderName = track.displayFolderName,
+                    isPlaying = playbackState.isPlaying,
+                    coverBitmap = coverBitmap,
                     compact = coverSize < 175.dp,
                     modifier = Modifier.size(coverSize)
                 )
@@ -256,6 +261,9 @@ fun PlayerPane(
                 }
                 Spacer(modifier = Modifier.height(14.dp))
                 BookCoverArtwork(
+                    folderName = track.displayFolderName,
+                    isPlaying = playbackState.isPlaying,
+                    coverBitmap = coverBitmap,
                     modifier = Modifier
                         .fillMaxWidth(0.76f)
                         .widthIn(max = 300.dp)

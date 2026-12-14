@@ -253,7 +253,7 @@ object WebUploadPage {
           <button class="primary" onclick="document.getElementById('fileInput').click()">选择音频文件</button>
           <button onclick="document.getElementById('folderInput').click()">选择整个文件夹</button>
         </div>
-        <input id="fileInput" type="file" multiple accept=".mp3,.m4a,.m4b,.wav,.flac,.aac,.ogg,.opus,.amr,.3gp,.caf,.aiff,.aif,audio/*" style="display:none" />
+        <input id="fileInput" type="file" multiple accept=".mp3,.m4a,.m4b,.wav,.flac,.aac,.ogg,.opus,.amr,.3gp,.caf,.aiff,.aif,.jpg,.jpeg,.png,.webp,audio/*" style="display:none" />
         <input id="folderInput" type="file" webkitdirectory directory multiple style="display:none" />
 
         <div class="progress-box" id="progressBox">
@@ -313,9 +313,12 @@ object WebUploadPage {
     }
 
     function isAudioName(name) {
-      var idx = name.lastIndexOf(".");
+      var baseName = name.split("/").pop().toLowerCase();
+      var COVER_NAMES = ["cover.jpg", "cover.jpeg", "cover.png", "cover.webp", "folder.jpg", "folder.jpeg", "folder.png", "folder.webp"];
+      if (COVER_NAMES.indexOf(baseName) !== -1) return true;
+      var idx = baseName.lastIndexOf(".");
       if (idx < 0) return false;
-      var ext = name.slice(idx + 1).toLowerCase();
+      var ext = baseName.slice(idx + 1);
       return ALLOWED_EXTS.indexOf(ext) !== -1;
     }
 

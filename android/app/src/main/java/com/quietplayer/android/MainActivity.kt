@@ -45,6 +45,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -402,6 +403,21 @@ private fun QuietPlayerRoot(
         app.libraryRepository.ensureDurationsLoaded(listing.tracks)
     }
 
+    val currentTrackPath = playbackState.currentTrack?.relativePath
+    var currentCoverBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(currentTrackPath, libraryVersion) {
+        if (currentTrackPath == null) {
+            currentCoverBitmap = null
+        } else {
+            val (hit, cached) = app.libraryRepository.getCachedTrackCover(currentTrackPath)
+            currentCoverBitmap = if (hit) {
+                cached
+            } else {
+                app.libraryRepository.loadTrackCoverBitmap(currentTrackPath)
+            }
+        }
+    }
+
     val resumeTrack: AudioTrack? = remember(currentFolderPath, listing, progressState, libraryVersion) {
         if (currentFolderPath.isEmpty()) {
             progressState.lastPlayedRelativePath?.let { app.libraryRepository.trackAt(it) }
@@ -633,6 +649,7 @@ private fun QuietPlayerRoot(
                         PlayerPane(
                             playbackState = playbackState,
                             isEmbeddedPane = true,
+                            coverBitmap = currentCoverBitmap,
                             onCollapse = {},
                             onTogglePlayPause = {
                                 if (playbackState.isPlaying) {
@@ -663,6 +680,7 @@ private fun QuietPlayerRoot(
                         PlayerPane(
                             playbackState = playbackState,
                             isEmbeddedPane = false,
+                            coverBitmap = currentCoverBitmap,
                             onCollapse = { showMobilePlayer = false },
                             onTogglePlayPause = {
                                 if (playbackState.isPlaying) {

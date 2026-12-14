@@ -313,7 +313,8 @@ class WiFiTransferServer(
         }
 
         val ext = lastName.substringAfterLast('.', "").lowercase()
-        if (!AudioFormats.isSupportedExtension(ext)) {
+        val isCoverImage = AudioFormats.isCoverImageFileName(lastName)
+        if (!AudioFormats.isSupportedExtension(ext) && !isCoverImage) {
             sendJson(output, "400 Bad Request", JSONObject().put("error", "不支持的音频格式：.$ext"))
             return
         }
@@ -351,7 +352,13 @@ class WiFiTransferServer(
                 fileOut.flush()
             }
 
-            val finalFile = libraryRepository.uniqueDestinationFile(destDir, lastName)
+            val finalFile = if (isCoverImage) {
+                File(destDir, lastName).also { existing ->
+                    if (existing.exists()) existing.delete()
+                }
+            } else {
+                libraryRepository.uniqueDestinationFile(destDir, lastName)
+            }
             if (!tempFile.renameTo(finalFile)) {
                 tempFile.copyTo(finalFile, overwrite = true)
                 tempFile.delete()

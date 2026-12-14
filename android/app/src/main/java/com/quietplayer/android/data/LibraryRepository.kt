@@ -1,9 +1,14 @@
 package com.quietplayer.android.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.documentfile.provider.DocumentFile
 import com.quietplayer.android.model.AudioFormats
 import com.quietplayer.android.model.AudioTrack
@@ -54,8 +59,12 @@ class LibraryRepository(
         val uniqueByFileName: Map<String, String>
     )
 
+    private data class CachedCover(val bitmap: ImageBitmap?)
+
     @Volatile
     private var cachedTrackIndex: LocalTrackIndex? = null
+    private val trackCoverCache = LruCache<String, CachedCover>(24)
+    private val folderCoverCache = LruCache<String, CachedCover>(12)
 
     private val _libraryVersion = MutableStateFlow(0)
     val libraryVersion: StateFlow<Int> = _libraryVersion.asStateFlow()
@@ -65,6 +74,8 @@ class LibraryRepository(
 
     fun notifyChanged() {
         cachedTrackIndex = null
+        synchronized(trackCoverCache) { trackCoverCache.evictAll() }
+        synchronized(folderCoverCache) { folderCoverCache.evictAll() }
         _libraryVersion.value += 1
     }
 
@@ -410,6 +421,7 @@ class LibraryRepository(
             }
 
             var imported = 0
+            var importedCover = false
             val errors = mutableListOf<String>()
 
             fun walk(doc: DocumentFile, targetDir: File) {
@@ -421,29 +433,41 @@ class LibraryRepository(
                         if (!subDir.exists()) subDir.mkdirs()
                         walk(child, subDir)
                     } else if (child.isFile) {
-                        val ext = childName.substringAfterLast('.', "").lowercase()
-                        val resolvedName = if (AudioFormats.isSupportedExtension(ext)) {
-                            childName
+                        if (AudioFormats.isCoverImageFileName(childName)) {
+                            val coverDest = File(targetDir, sanitizeFileName(childName))
+                            try {
+                                context.contentResolver.openInputStream(child.uri)?.use { input ->
+                                    copyStreamToFile(input, coverDest)
+                                    importedCover = true
+                                }
+                            } catch (_: Exception) {
+                                coverDest.delete()
+                            }
                         } else {
-                            val mapped = AudioFormats.extensionForMimeType(child.type)
-                            if (mapped != null) "$childName.$mapped" else continue
-                        }
-                        val destFile = uniqueDestinationFile(targetDir, sanitizeFileName(resolvedName))
-                        try {
-                            context.contentResolver.openInputStream(child.uri)?.use { input ->
-                                copyStreamToFile(input, destFile)
-                                imported++
-                            } ?: errors.add("无法读取：$childName")
-                        } catch (e: Exception) {
-                            destFile.delete()
-                            errors.add("$childName: ${e.message ?: "导入失败"}")
+                            val ext = childName.substringAfterLast('.', "").lowercase()
+                            val resolvedName = if (AudioFormats.isSupportedExtension(ext)) {
+                                childName
+                            } else {
+                                val mapped = AudioFormats.extensionForMimeType(child.type)
+                                if (mapped != null) "$childName.$mapped" else continue
+                            }
+                            val destFile = uniqueDestinationFile(targetDir, sanitizeFileName(resolvedName))
+                            try {
+                                context.contentResolver.openInputStream(child.uri)?.use { input ->
+                                    copyStreamToFile(input, destFile)
+                                    imported++
+                                } ?: errors.add("无法读取：$childName")
+                            } catch (e: Exception) {
+                                destFile.delete()
+                                errors.add("$childName: ${e.message ?: "导入失败"}")
+                            }
                         }
                     }
                 }
             }
 
             walk(rootDoc, destRoot)
-            if (imported > 0) notifyChanged()
+            if (imported > 0 || importedCover) notifyChanged()
             ImportSummary(imported, errors)
         }
 
@@ -486,6 +510,110 @@ class LibraryRepository(
             val next = File(parent, "$preferredName ($idx)")
             if (!next.exists()) return next
             idx++
+        }
+    }
+
+    fun getCachedTrackCover(relativePath: String): Pair<Boolean, ImageBitmap?> {
+        val clean = normalizeRelativePath(relativePath)
+        val entry = synchronized(trackCoverCache) { trackCoverCache.get(clean) }
+        return if (entry != null) true to entry.bitmap else false to null
+    }
+
+    suspend fun loadTrackCoverBitmap(relativePath: String): ImageBitmap? = withContext(Dispatchers.IO) {
+        val clean = normalizeRelativePath(relativePath)
+        synchronized(trackCoverCache) { trackCoverCache.get(clean) }?.let { return@withContext it.bitmap }
+
+        val file = resolveSafeFile(clean)
+        if (file == null || !file.exists() || !file.isFile) {
+            return@withContext null
+        }
+
+        val embedded = extractEmbeddedCover(file)?.asImageBitmap()
+        val result = embedded ?: loadFolderCover(file.parentFile, clean.substringBeforeLast('/', ""))
+
+        synchronized(trackCoverCache) {
+            trackCoverCache.put(clean, CachedCover(result))
+        }
+        result
+    }
+
+    private fun extractEmbeddedCover(file: File): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val bytes = retriever.embeddedPicture ?: return null
+            decodeSampledBitmapFromBytes(bytes, 640)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun loadFolderCover(parentDir: File?, folderPath: String): ImageBitmap? {
+        synchronized(folderCoverCache) { folderCoverCache.get(folderPath) }?.let { return it.bitmap }
+
+        var resolved: ImageBitmap? = null
+        if (parentDir != null && parentDir.exists() && parentDir.isDirectory) {
+            val filesByLowerName = parentDir.listFiles()
+                ?.filter { it.isFile && !it.name.startsWith(".") }
+                ?.associateBy { it.name.lowercase(Locale.ROOT) }
+                ?: emptyMap()
+            for (coverName in AudioFormats.COVER_FILE_NAMES) {
+                val candidate = filesByLowerName[coverName] ?: continue
+                val bmp = decodeSampledBitmapFromFile(candidate, 640)?.asImageBitmap()
+                if (bmp != null) {
+                    resolved = bmp
+                    break
+                }
+            }
+        }
+
+        synchronized(folderCoverCache) {
+            folderCoverCache.put(folderPath, CachedCover(resolved))
+        }
+        return resolved
+    }
+
+    private fun calculateInSampleSize(outWidth: Int, outHeight: Int, maxDim: Int): Int {
+        var inSampleSize = 1
+        val maxSide = maxOf(outWidth, outHeight)
+        if (maxSide > maxDim) {
+            while ((maxSide / inSampleSize) > maxDim) {
+                inSampleSize *= 2
+            }
+        }
+        return inSampleSize
+    }
+
+    private fun decodeSampledBitmapFromBytes(bytes: ByteArray, maxDim: Int): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun decodeSampledBitmapFromFile(file: File, maxDim: Int): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
+            }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+        } catch (_: Throwable) {
+            null
         }
     }
 

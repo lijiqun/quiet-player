@@ -7,8 +7,17 @@ object AudioFormats {
         "mp3", "m4a", "m4b", "wav", "flac", "aac", "ogg", "opus", "amr", "3gp", "caf", "aiff", "aif"
     )
 
+    val COVER_FILE_NAMES: List<String> = listOf(
+        "cover.jpg", "cover.jpeg", "cover.png", "cover.webp",
+        "folder.jpg", "folder.jpeg", "folder.png", "folder.webp"
+    )
+
     fun isSupportedExtension(ext: String): Boolean {
         return ext.trim().lowercase(Locale.ROOT) in SUPPORTED_EXTENSIONS
+    }
+
+    fun isCoverImageFileName(fileName: String): Boolean {
+        return fileName.trim().lowercase(Locale.ROOT) in COVER_FILE_NAMES
     }
 
     fun extensionForMimeType(mimeType: String?): String? {
