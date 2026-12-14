@@ -185,9 +185,42 @@ fun LibraryPane(
     val lazyListState = rememberLazyListState()
     var listHeightPx by remember { mutableIntStateOf(0) }
     val coroutineScope = rememberCoroutineScope()
-    var pendingLocateTrackPath by remember { mutableStateOf<String?>(null) }
     var highlightedTrackPath by remember { mutableStateOf<String?>(null) }
     var highlightToken by remember { mutableIntStateOf(0) }
+
+    val locateTargetTrack: AudioTrack? = remember(
+        currentFolderPath,
+        listing.tracks,
+        playbackState.currentTrack,
+        playbackState.isPlaying,
+        progressState.lastTrackPerFolder,
+        progressState.tracks
+    ) {
+        if (currentFolderPath.isEmpty() || listing.tracks.isEmpty()) {
+            null
+        } else {
+            val trackByPath = listing.tracks.associateBy { it.relativePath }
+            val activePlayingHere = playbackState.currentTrack
+                ?.takeIf { playbackState.isPlaying && it.folderPath == currentFolderPath }
+                ?.let { trackByPath[it.relativePath] }
+            val lastInFolder = progressState.lastTrackPerFolder[currentFolderPath]
+                ?.let { trackByPath[it] }
+            val pausedCurrentHere = playbackState.currentTrack
+                ?.takeIf { it.folderPath == currentFolderPath }
+                ?.let { trackByPath[it.relativePath] }
+            activePlayingHere ?: lastInFolder ?: pausedCurrentHere ?: listing.tracks
+                .mapNotNull { track ->
+                    val prog = progressState.tracks[track.relativePath]
+                    if (prog != null && (prog.positionMs > 0L || prog.isCompleted)) {
+                        track to prog.updatedAt
+                    } else {
+                        null
+                    }
+                }
+                .maxByOrNull { it.second }
+                ?.first
+        }
+    }
 
     LaunchedEffect(highlightToken) {
         if (highlightToken > 0) {
@@ -221,23 +254,10 @@ fun LibraryPane(
         highlightToken += 1
     }
 
-    LaunchedEffect(pendingLocateTrackPath, currentFolderPath, listing.tracks) {
-        val target = pendingLocateTrackPath ?: return@LaunchedEffect
-        if (listing.tracks.any { it.relativePath == target }) {
-            pendingLocateTrackPath = null
-            scrollToTrackInCurrentListing(target)
-        }
-    }
-
-    fun locateCurrentPlayingTrack() {
-        val current = playbackState.currentTrack ?: return
-        if (current.folderPath == currentFolderPath) {
-            coroutineScope.launch {
-                scrollToTrackInCurrentListing(current.relativePath)
-            }
-        } else {
-            pendingLocateTrackPath = current.relativePath
-            onOpenFolder(current.folderPath)
+    fun locateLatestTrackInFolder() {
+        val target = locateTargetTrack ?: return
+        coroutineScope.launch {
+            scrollToTrackInCurrentListing(target.relativePath)
         }
     }
 
@@ -889,7 +909,7 @@ fun LibraryPane(
                 }
             }
 
-            if (currentFolderPath.isNotEmpty() && playbackState.currentTrack != null && !isSelectionMode) {
+            if (locateTargetTrack != null && !isSelectionMode) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -901,14 +921,14 @@ fun LibraryPane(
                         .clip(CircleShape)
                         .background(QpColors.SurfaceIvory)
                         .border(1.dp, QpColors.AccentInkBlue.copy(alpha = 0.32f), CircleShape)
-                        .clickable(onClick = ::locateCurrentPlayingTrack)
+                        .clickable(onClick = ::locateLatestTrackInFolder)
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MyLocation,
-                        contentDescription = "定位当前播放",
+                        contentDescription = "定位本目录最近播放",
                         tint = QpColors.AccentInkBlue,
                         modifier = Modifier.size(16.dp)
                     )
