@@ -889,7 +889,7 @@ fun LibraryPane(
                 }
             }
 
-            if (playbackState.currentTrack != null && !isSelectionMode) {
+            if (currentFolderPath.isNotEmpty() && playbackState.currentTrack != null && !isSelectionMode) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
