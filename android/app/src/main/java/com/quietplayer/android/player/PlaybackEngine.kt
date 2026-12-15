@@ -83,6 +83,7 @@ class PlaybackEngine(
     private var minuteSleepJob: Job? = null
     private var artworkLoadJob: Job? = null
     private var serviceStarted = false
+    private var isPreparingTrack = false
     private var handledEndForTrackPath: String? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
@@ -105,7 +106,9 @@ class PlaybackEngine(
                     startPositionPolling()
                 } else {
                     stopPositionPolling()
-                    saveProgressNow(immediate = true)
+                    if (!isPreparingTrack) {
+                        saveProgressNow(immediate = true)
+                    }
                 }
             }
 
@@ -183,9 +186,7 @@ class PlaybackEngine(
             if (latestPath != null && latestPath != current.relativePath) {
                 val latestTrack = libraryRepository.trackAt(latestPath)
                 if (latestTrack != null) {
-                    val currentUpdatedAt = progressStore.progressFor(current.relativePath)?.updatedAt ?: 0L
-                    val latestUpdatedAt = progressStore.progressFor(latestPath)?.updatedAt ?: 0L
-                    if (latestUpdatedAt > currentUpdatedAt) {
+                    if (progressStore.isTrackMoreRecent(latestPath, current.relativePath)) {
                         val siblings = libraryRepository.siblingTracks(latestTrack)
                         prepareQueueAndLoad(latestTrack, siblings, shouldAutoPlay = false, savePrevious = false)
                         return@launch
@@ -483,24 +484,29 @@ class PlaybackEngine(
             )
             .build()
 
-        exoPlayer.stop()
-        exoPlayer.setMediaItem(mediaItem, resumePos)
-        exoPlayer.playbackParameters = PlaybackParameters(_uiState.value.playbackRate)
-        exoPlayer.prepare()
+        isPreparingTrack = true
+        try {
+            exoPlayer.stop()
+            exoPlayer.setMediaItem(mediaItem, resumePos)
+            exoPlayer.playbackParameters = PlaybackParameters(_uiState.value.playbackRate)
+            exoPlayer.prepare()
 
-        _uiState.value = _uiState.value.copy(
-            currentTrack = track,
-            queue = finalQueue,
-            currentIndex = finalIndex,
-            currentPositionMs = resumePos,
-            durationMs = knownDuration
-        )
+            _uiState.value = _uiState.value.copy(
+                currentTrack = track,
+                queue = finalQueue,
+                currentIndex = finalIndex,
+                currentPositionMs = resumePos,
+                durationMs = knownDuration
+            )
 
-        if (shouldAutoPlay) {
-            play()
-        } else {
-            exoPlayer.pause()
-            _uiState.value = _uiState.value.copy(isPlaying = false)
+            if (shouldAutoPlay) {
+                play()
+            } else {
+                exoPlayer.pause()
+                _uiState.value = _uiState.value.copy(isPlaying = false)
+            }
+        } finally {
+            isPreparingTrack = false
         }
 
         if (!coverHit) {
@@ -532,6 +538,29 @@ class PlaybackEngine(
         }
     }
 
+    private fun recordAdvanceToNextTrack(nextTrack: AudioTrack, finishedAt: Long, resetToStart: Boolean) {
+        val existingNext = progressStore.progressFor(nextTrack.relativePath)
+        val nextResumePos = if (resetToStart) {
+            0L
+        } else if (existingNext != null && !existingNext.isCompleted &&
+            (existingNext.durationMs <= 0L || existingNext.positionMs < (existingNext.durationMs - 3000L).coerceAtLeast(0L))
+        ) {
+            existingNext.positionMs
+        } else {
+            0L
+        }
+        val knownDur = existingNext?.durationMs?.takeIf { it > 0L } ?: (nextTrack.durationMs ?: 0L)
+        progressStore.updateProgress(
+            relativePath = nextTrack.relativePath,
+            folderPath = nextTrack.folderPath,
+            positionMs = nextResumePos,
+            durationMs = knownDur,
+            isCompleted = false,
+            immediate = true,
+            minUpdatedAtMs = finishedAt + 1000L
+        )
+    }
+
     private fun handleTrackDidFinish() {
         val state = _uiState.value
         val finished = state.currentTrack ?: return
@@ -539,7 +568,7 @@ class PlaybackEngine(
         handledEndForTrackPath = finished.relativePath
 
         val finalDuration = state.durationMs.takeIf { it > 0L } ?: exoPlayer.currentPosition.coerceAtLeast(0L)
-        progressStore.markCompleted(finished.relativePath, finished.folderPath, finalDuration)
+        val finishedAt = progressStore.markCompleted(finished.relativePath, finished.folderPath, finalDuration)
         listeningLogStore?.updateActiveProgress(
             track = finished,
             positionMs = finalDuration,
@@ -556,14 +585,7 @@ class PlaybackEngine(
                     )
                     if (state.canPlayNext) {
                         val nextTrack = state.queue[state.currentIndex + 1]
-                        progressStore.updateProgress(
-                            relativePath = nextTrack.relativePath,
-                            folderPath = nextTrack.folderPath,
-                            positionMs = 0L,
-                            durationMs = nextTrack.durationMs ?: 0L,
-                            isCompleted = false,
-                            immediate = true
-                        )
+                        recordAdvanceToNextTrack(nextTrack, finishedAt, resetToStart = true)
                         prepareQueueAndLoad(nextTrack, state.queue, shouldAutoPlay = false, savePrevious = false)
                     } else {
                         exoPlayer.pause()
@@ -585,6 +607,7 @@ class PlaybackEngine(
                     )
                     if (state.canPlayNext) {
                         val nextTrack = state.queue[state.currentIndex + 1]
+                        recordAdvanceToNextTrack(nextTrack, finishedAt, resetToStart = false)
                         prepareQueueAndLoad(nextTrack, state.queue, shouldAutoPlay = true, savePrevious = false)
                         onAutoSyncTrigger?.invoke(false)
                     } else {
@@ -605,6 +628,7 @@ class PlaybackEngine(
             SleepTimerMode.Off, is SleepTimerMode.AfterMinutes -> {
                 if (state.canPlayNext) {
                     val nextTrack = state.queue[state.currentIndex + 1]
+                    recordAdvanceToNextTrack(nextTrack, finishedAt, resetToStart = false)
                     prepareQueueAndLoad(nextTrack, state.queue, shouldAutoPlay = true, savePrevious = false)
                     onAutoSyncTrigger?.invoke(false)
                 } else {

@@ -2,6 +2,7 @@ package com.quietplayer.android.data
 
 import android.content.Context
 import com.quietplayer.android.model.FolderSortOption
+import com.quietplayer.android.model.NaturalOrderComparator
 import com.quietplayer.android.model.SortDirection
 import com.quietplayer.android.model.SortField
 import com.quietplayer.android.model.TrackProgress
@@ -52,7 +53,8 @@ class ProgressStore(context: Context) {
         positionMs: Long,
         durationMs: Long,
         isCompleted: Boolean,
-        immediate: Boolean = false
+        immediate: Boolean = false,
+        minUpdatedAtMs: Long = 0L
     ) {
         synchronized(lock) {
             val current = _state.value
@@ -71,7 +73,7 @@ class ProgressStore(context: Context) {
                 positionMs = safePos,
                 durationMs = finalDur,
                 isCompleted = finalCompleted,
-                updatedAt = System.currentTimeMillis()
+                updatedAt = maxOf(System.currentTimeMillis(), minUpdatedAtMs)
             )
             val updatedFolderMap = current.lastTrackPerFolder.toMutableMap()
             updatedFolderMap[folderPath] = relativePath
@@ -86,16 +88,17 @@ class ProgressStore(context: Context) {
         }
     }
 
-    fun markCompleted(relativePath: String, folderPath: String, durationMs: Long) {
+    fun markCompleted(relativePath: String, folderPath: String, durationMs: Long): Long {
         synchronized(lock) {
             val current = _state.value
             val safeDur = durationMs.coerceAtLeast(0L)
+            val now = System.currentTimeMillis()
             val updatedTracks = current.tracks.toMutableMap()
             updatedTracks[relativePath] = TrackProgress(
                 positionMs = safeDur,
                 durationMs = safeDur,
                 isCompleted = true,
-                updatedAt = System.currentTimeMillis()
+                updatedAt = now
             )
             val updatedFolderMap = current.lastTrackPerFolder.toMutableMap()
             updatedFolderMap[folderPath] = relativePath
@@ -106,7 +109,33 @@ class ProgressStore(context: Context) {
             )
             _state.value = nextState
             saveLocked(nextState, force = true)
+            return now
         }
+    }
+
+    fun isProgressMoreRecent(
+        candidate: TrackProgress,
+        candidatePath: String,
+        existing: TrackProgress?,
+        existingPath: String?
+    ): Boolean {
+        if (existing == null || existingPath == null) return true
+        val candSec = candidate.updatedAt / 1000L
+        val existSec = existing.updatedAt / 1000L
+        if (candSec != existSec) return candSec > existSec
+        if (candidate.isCompleted != existing.isCompleted) {
+            return !candidate.isCompleted
+        }
+        if (candidate.updatedAt != existing.updatedAt) {
+            return candidate.updatedAt > existing.updatedAt
+        }
+        return NaturalOrderComparator.compare(candidatePath, existingPath) > 0
+    }
+
+    fun isTrackMoreRecent(candidatePath: String, existingPath: String): Boolean {
+        val cand = _state.value.tracks[candidatePath] ?: return false
+        val exist = _state.value.tracks[existingPath]
+        return isProgressMoreRecent(cand, candidatePath, exist, existingPath)
     }
 
     fun setLastPlayed(relativePath: String, folderPath: String) {
@@ -305,8 +334,9 @@ class ProgressStore(context: Context) {
             val updatedTracks = current.tracks.toMutableMap()
             val updatedFolderMap = current.lastTrackPerFolder.toMutableMap()
             var updatedCount = 0
+            var pointersChanged = false
             var newestMatchedPath: String? = null
-            var newestMatchedUpdatedAt = 0L
+            var newestMatchedProg: TrackProgress? = null
 
             for ((remotePath, remoteProg) in remoteTracks) {
                 val localPath = resolveLocalPath(remotePath) ?: continue
@@ -325,31 +355,45 @@ class ProgressStore(context: Context) {
                     )
                     updatedTracks[localPath] = merged
                     updatedCount++
+                }
 
-                    val localFolder = localPath.substringBeforeLast('/', "")
-                    val currentFolderTrack = updatedFolderMap[localFolder]
-                    val currentFolderUpdatedAt = currentFolderTrack?.let { updatedTracks[it]?.updatedAt } ?: 0L
-                    if (currentFolderTrack == null || merged.updatedAt > currentFolderUpdatedAt) {
-                        updatedFolderMap[localFolder] = localPath
-                    }
+                val effectiveProg = updatedTracks[localPath] ?: continue
+                val localFolder = localPath.substringBeforeLast('/', "")
+                val currentFolderTrack = updatedFolderMap[localFolder]
+                val currentFolderProg = currentFolderTrack?.let { updatedTracks[it] }
+                if (currentFolderTrack == null ||
+                    (currentFolderTrack != localPath &&
+                        isProgressMoreRecent(effectiveProg, localPath, currentFolderProg, currentFolderTrack))
+                ) {
+                    updatedFolderMap[localFolder] = localPath
+                    pointersChanged = true
+                }
 
-                    if (merged.updatedAt > newestMatchedUpdatedAt) {
-                        newestMatchedUpdatedAt = merged.updatedAt
-                        newestMatchedPath = localPath
-                    }
+                if (newestMatchedPath == null ||
+                    (newestMatchedPath != localPath &&
+                        isProgressMoreRecent(effectiveProg, localPath, newestMatchedProg, newestMatchedPath))
+                ) {
+                    newestMatchedPath = localPath
+                    newestMatchedProg = effectiveProg
                 }
             }
-
-            if (updatedCount == 0) return 0
 
             var nextLastPlayed = current.lastPlayedRelativePath
-            if (newestMatchedPath != null) {
+            val candidatePath = newestMatchedPath
+            val candidateProg = newestMatchedProg
+            if (candidatePath != null && candidateProg != null) {
                 val existingLast = nextLastPlayed?.takeIf { resolveLocalPath(it) != null }
-                val existingLastUpdatedAt = existingLast?.let { updatedTracks[it]?.updatedAt } ?: 0L
-                if (existingLast == null || newestMatchedUpdatedAt > existingLastUpdatedAt) {
-                    nextLastPlayed = newestMatchedPath
+                val existingLastProg = existingLast?.let { updatedTracks[it] }
+                if (existingLast == null ||
+                    (existingLast != candidatePath &&
+                        isProgressMoreRecent(candidateProg, candidatePath, existingLastProg, existingLast))
+                ) {
+                    nextLastPlayed = candidatePath
+                    pointersChanged = true
                 }
             }
+
+            if (updatedCount == 0 && !pointersChanged) return 0
 
             val nextState = current.copy(
                 tracks = updatedTracks,
@@ -358,7 +402,7 @@ class ProgressStore(context: Context) {
             )
             _state.value = nextState
             saveLocked(nextState, force = true)
-            return updatedCount
+            return if (updatedCount > 0) updatedCount else 1
         }
     }
 
