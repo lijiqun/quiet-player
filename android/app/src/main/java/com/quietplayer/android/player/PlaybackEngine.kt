@@ -84,6 +84,7 @@ class PlaybackEngine(
     private var artworkLoadJob: Job? = null
     private var serviceStarted = false
     private var isPreparingTrack = false
+    private var hasUnsavedPlayback = false
     private var handledEndForTrackPath: String? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
@@ -103,6 +104,7 @@ class PlaybackEngine(
                 }
                 _uiState.value = _uiState.value.copy(isPlaying = isPlaying)
                 if (isPlaying) {
+                    hasUnsavedPlayback = true
                     startPositionPolling()
                 } else {
                     stopPositionPolling()
@@ -275,6 +277,7 @@ class PlaybackEngine(
         }
         exoPlayer.playbackParameters = PlaybackParameters(_uiState.value.playbackRate)
         exoPlayer.play()
+        hasUnsavedPlayback = true
         _uiState.value = _uiState.value.copy(isPlaying = true, statusBanner = null)
         progressStore.setLastPlayed(track.relativePath, track.folderPath)
         listeningLogStore?.recordStartOrContinue(
@@ -285,11 +288,14 @@ class PlaybackEngine(
     }
 
     fun pause(triggerSync: Boolean = true) {
+        val shouldPersist = exoPlayer.isPlaying || hasUnsavedPlayback
         exoPlayer.pause()
         _uiState.value = _uiState.value.copy(isPlaying = false)
-        saveProgressNow(immediate = true)
-        if (triggerSync && _uiState.value.currentTrack != null) {
-            onAutoSyncTrigger?.invoke(false)
+        if (shouldPersist) {
+            saveProgressNow(immediate = true, force = true)
+            if (triggerSync && _uiState.value.currentTrack != null) {
+                onAutoSyncTrigger?.invoke(false)
+            }
         }
     }
 
@@ -298,7 +304,7 @@ class PlaybackEngine(
         val clamped = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
         exoPlayer.seekTo(clamped)
         _uiState.value = _uiState.value.copy(currentPositionMs = clamped)
-        saveProgressNow(immediate = true)
+        saveProgressNow(immediate = true, force = true)
     }
 
     fun skipForward(deltaMs: Long = 30_000L) {
@@ -416,7 +422,8 @@ class PlaybackEngine(
         }
     }
 
-    fun saveProgressNow(immediate: Boolean = true) {
+    fun saveProgressNow(immediate: Boolean = true, force: Boolean = false) {
+        if (!force && !exoPlayer.isPlaying && !hasUnsavedPlayback) return
         val track = _uiState.value.currentTrack ?: return
         val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
         val dur = _uiState.value.durationMs
@@ -435,6 +442,9 @@ class PlaybackEngine(
             durationMs = dur,
             immediate = immediate
         )
+        if (!exoPlayer.isPlaying) {
+            hasUnsavedPlayback = false
+        }
     }
 
     private fun prepareQueueAndLoad(
@@ -503,6 +513,7 @@ class PlaybackEngine(
                 play()
             } else {
                 exoPlayer.pause()
+                hasUnsavedPlayback = false
                 _uiState.value = _uiState.value.copy(isPlaying = false)
             }
         } finally {
@@ -569,6 +580,7 @@ class PlaybackEngine(
 
         val finalDuration = state.durationMs.takeIf { it > 0L } ?: exoPlayer.currentPosition.coerceAtLeast(0L)
         val finishedAt = progressStore.markCompleted(finished.relativePath, finished.folderPath, finalDuration)
+        hasUnsavedPlayback = false
         listeningLogStore?.updateActiveProgress(
             track = finished,
             positionMs = finalDuration,
@@ -733,6 +745,7 @@ class PlaybackEngine(
             exoPlayer.clearMediaItems()
         } catch (_: Exception) {
         }
+        hasUnsavedPlayback = false
         controllerFuture?.let { future ->
             try {
                 MediaController.releaseFuture(future)
